@@ -1,4 +1,4 @@
-import { getSettings, saveSettings, readCache, writeCache } from './src/storage.js';
+import { getSettings, saveSettings, readCache, writeCache, readSignals } from './src/storage.js';
 import {
   TIME_LABELS,
   normalizeSymbol,
@@ -21,6 +21,13 @@ import {
   AIError,
 } from './src/ai.js';
 import { captureVisibleTab, optimizeScreenshot, ScreenError } from './src/screen.js';
+import {
+  BACKTEST_RULE_TEXT,
+  runBacktest,
+  registerSignal,
+  resolvePendingSignals,
+  summarizeSignalLog,
+} from './src/accuracy.js';
 
 const CACHE_TTL_MS = 120000;
 const RING_CIRCUMFERENCE = 2 * Math.PI * 24;
@@ -34,8 +41,10 @@ const els = {
   engineDot: $('engine-dot'),
   engineLabel: $('engine-label'),
   openSettingsBtn: $('open-settings'),
+  openAccuracyBtn: $('open-accuracy'),
   viewMain: $('view-main'),
   viewSettings: $('view-settings'),
+  viewAccuracy: $('view-accuracy'),
   analyzeForm: $('analyze-form'),
   assetInput: $('asset-input'),
   quoteSuffix: $('quote-suffix'),
@@ -119,6 +128,27 @@ const els = {
   toggleKey: $('toggle-key'),
   saveGemini: $('save-gemini'),
   geminiStatus: $('gemini-status'),
+  closeAccuracy: $('close-accuracy'),
+  backtestCard: $('backtest-card'),
+  backtestContext: $('backtest-context'),
+  backtestRate: $('backtest-rate'),
+  backtestSummary: $('backtest-summary'),
+  backtestSplit: $('backtest-split'),
+  backtestBuy: $('backtest-buy'),
+  backtestSell: $('backtest-sell'),
+  backtestHold: $('backtest-hold'),
+  backtestBuyDetail: $('backtest-buy-detail'),
+  backtestSellDetail: $('backtest-sell-detail'),
+  backtestNote: $('backtest-note'),
+  backtestRun: $('backtest-run'),
+  backtestMeta: $('backtest-meta'),
+  signalsBadge: $('signals-badge'),
+  signalsRate: $('signals-rate'),
+  signalsSummary: $('signals-summary'),
+  signalsWins: $('signals-wins'),
+  signalsLosses: $('signals-losses'),
+  signalsPending: $('signals-pending'),
+  signalsList: $('signals-list'),
 };
 
 const state = {
@@ -135,6 +165,8 @@ const state = {
   lastResult: null,
   lastAction: 'market',
   busyMode: 'market',
+  backtestBusy: false,
+  signalsSnapshot: [],
   settingsDirty: false,
   preview: !isExtensionContext,
 };
@@ -319,6 +351,7 @@ function setBusy(busy, mode = null) {
   els.analyzeBtn.disabled = busy;
   els.screenBtn.disabled = busy;
   els.openSettingsBtn.disabled = busy;
+  els.openAccuracyBtn.disabled = busy;
   els.enginePill.disabled = busy;
   els.assetInput.disabled = busy;
   els.chips.forEach((chip) => { chip.disabled = busy; });
@@ -724,6 +757,11 @@ async function runAnalysis({ manual = true } = {}) {
     const result = buildDisplayResult(market, aiResult);
     state.lastResult = result;
     updateHeaderEngine();
+    try {
+      await registerSignal(result);
+    } catch (error) {
+      console.warn('[Pulso AI] no se pudo registrar la señal', error);
+    }
     showResult(result, { fromCache: false });
     try {
       await writeCache(result);
@@ -1039,6 +1077,203 @@ function showResult(result, { fromCache = false } = {}) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Aciertos                                                            */
+/* ------------------------------------------------------------------ */
+
+function formatWinRate(rate) {
+  if (typeof rate !== 'number' || !Number.isFinite(rate)) return '—';
+  return `${new Intl.NumberFormat('es-ES', { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(rate)} %`;
+}
+
+function formatShortDate(timestamp) {
+  const value = Number(timestamp);
+  if (!Number.isFinite(value)) return '—';
+  try {
+    return new Intl.DateTimeFormat('es-ES', {
+      day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit',
+    }).format(new Date(value));
+  } catch {
+    return '—';
+  }
+}
+
+function setBacktestBusy(busy) {
+  state.backtestBusy = busy;
+  els.backtestRun.disabled = busy;
+  els.closeAccuracy.disabled = busy;
+  els.openSettingsBtn.disabled = busy;
+  els.enginePill.disabled = busy;
+  els.backtestRun.textContent = busy ? 'Calculando…' : 'Recalcular';
+}
+
+function renderBacktestLoading(symbol, timeframe) {
+  els.backtestCard.classList.remove('is-muted');
+  els.backtestContext.textContent = `${pairParts(symbol).pair} · ${TIME_LABELS[timeframe] || timeframe}`;
+  els.backtestRate.textContent = '—';
+  els.backtestSummary.textContent = 'Calculando con velas históricas de Binance…';
+  els.backtestSplit.hidden = true;
+  els.backtestNote.textContent = '';
+  els.backtestMeta.textContent = '';
+}
+
+function renderBacktestError(message) {
+  els.backtestCard.classList.add('is-muted');
+  els.backtestRate.textContent = '—';
+  els.backtestSummary.textContent = message || 'No se pudo completar el backtest.';
+  els.backtestSplit.hidden = true;
+  els.backtestNote.textContent = '';
+  els.backtestMeta.textContent = '';
+}
+
+function renderBacktestResult(result) {
+  els.backtestCard.classList.remove('is-muted');
+  els.backtestContext.textContent = `${result.pair} · ${TIME_LABELS[result.timeframe] || result.timeframe}`;
+  els.backtestRate.textContent = formatWinRate(result.winRate);
+  els.backtestSummary.textContent = result.trades === 0
+    ? 'La regla no generó señales de compra o venta en las velas analizadas.'
+    : `${result.wins} de ${result.trades} señales direccionales acertaron.`;
+  els.backtestSplit.hidden = false;
+  els.backtestBuy.textContent = formatWinRate(result.buy.winRate);
+  els.backtestBuyDetail.textContent = `${result.buy.wins}/${result.buy.trades} aciertos`;
+  els.backtestSell.textContent = formatWinRate(result.sell.winRate);
+  els.backtestSellDetail.textContent = `${result.sell.wins}/${result.sell.trades} aciertos`;
+  els.backtestHold.textContent = String(result.neutralSignals);
+  els.backtestNote.textContent = `${BACKTEST_RULE_TEXT} Horizonte: ${result.horizonCandles} velas (${result.horizonLabel}). Mide esta regla técnica con los indicadores que recibe la IA; no es el resultado de la IA.`;
+  els.backtestMeta.textContent = `${result.totalCandles} velas cerradas · ${result.candlesEvaluated} evaluadas · ${formatShortDate(result.periodStart)} → ${formatShortDate(result.periodEnd)} · ${result.pair} ${result.timeframe}`;
+}
+
+function renderSignalsCard(records = state.signalsSnapshot) {
+  const stats = summarizeSignalLog(records);
+  state.signalsSnapshot = Array.isArray(records) ? records : [];
+  els.signalsRate.textContent = formatWinRate(stats.rate);
+  els.signalsBadge.textContent = `${stats.resolved} cerrada${stats.resolved === 1 ? '' : 's'}`;
+  els.signalsWins.textContent = String(stats.wins);
+  els.signalsLosses.textContent = String(stats.losses);
+  els.signalsPending.textContent = String(stats.pending);
+
+  if (stats.resolved === 0) {
+    els.signalsSummary.textContent = stats.pending > 0
+      ? `Hay ${stats.pending} señal${stats.pending === 1 ? '' : 'es'} esperando su fecha de cierre.`
+      : 'Aún no hay señales cerradas. Las señales nuevas se guardan solas.';
+  } else if (stats.resolved < 10) {
+    els.signalsSummary.textContent = `${stats.wins} de ${stats.resolved} señales cerradas acertaron. Muestra pequeña: tómalo como orientativo.`;
+  } else {
+    els.signalsSummary.textContent = `${stats.wins} de ${stats.resolved} señales cerradas acertaron.`;
+  }
+
+  els.signalsList.hidden = stats.recent.length === 0;
+  els.signalsList.replaceChildren(...stats.recent.map((record) => {
+    const item = createEl('li', 'signal-log-item');
+    const top = createEl('div', 'log-top');
+    top.append(
+      createEl('span', `log-signal ${record.signal === 'COMPRAR' ? 'is-buy' : 'is-sell'}`, record.signal),
+      createEl('span', 'log-pair', record.pair || record.symbol),
+      createEl('span', 'log-tf', TIME_LABELS[record.timeframe] || record.timeframe),
+    );
+    const resultText = record.status === 'acierto'
+      ? 'Acierto'
+      : record.status === 'fallo'
+        ? 'Fallo'
+        : record.status === 'pendiente' ? 'Pendiente' : 'Sin datos';
+    const resultClass = record.status === 'acierto'
+      ? 'is-win'
+      : record.status === 'fallo' ? 'is-loss' : 'is-pending';
+    top.append(createEl('span', `log-result ${resultClass}`, resultText));
+    item.append(top);
+
+    if (record.status === 'pendiente') {
+      item.append(createEl('div', 'log-detail', `Entrada ${formatPriceLocal(record.entryPrice)} · vence ${formatShortDate(record.dueAt)}`));
+    } else if (record.status === 'descartada') {
+      item.append(createEl('div', 'log-detail', 'No se pudo comprobar este par en Binance. No cuenta.'));
+    } else {
+      const change = typeof record.changePct === 'number' && Number.isFinite(record.changePct)
+        ? formatPercent(record.changePct)
+        : '';
+      item.append(createEl('div', 'log-detail', `Entrada ${formatPriceLocal(record.entryPrice)} → salida ${formatPriceLocal(record.exitPrice)}${change ? ` (${change})` : ''}`));
+    }
+
+    const providerText = record.provider?.kind === 'local'
+      ? 'IA local'
+      : record.provider?.kind === 'gemini' ? 'Google Gemini' : 'IA';
+    item.append(createEl('div', 'log-meta', `Señal: ${formatShortDate(record.createdAt)} · ${providerText} · confianza ${record.confidence} % · horizonte ${record.horizonLabel || `${record.horizonCandles} velas`}`));
+    return item;
+  }));
+}
+
+async function refreshAccuracy() {
+  if (state.backtestBusy) return;
+  const rawInput = els.assetInput.value.trim() || state.settings.symbol || 'BTC';
+  let symbol;
+  try {
+    symbol = normalizeSymbol(rawInput);
+  } catch (error) {
+    renderBacktestError(error?.message || 'Escribe un par válido, por ejemplo BTC, ETH o SOL/USDT.');
+    return;
+  }
+  const timeframe = state.timeframe;
+
+  setBacktestBusy(true);
+  renderBacktestLoading(symbol, timeframe);
+  renderSignalsCard(state.signalsSnapshot);
+
+  try {
+    const [backtestOutcome, signalsOutcome] = await Promise.allSettled([
+      runBacktest(symbol, timeframe),
+      resolvePendingSignals(),
+    ]);
+    if (state.view !== 'accuracy') return;
+
+    if (backtestOutcome.status === 'fulfilled') {
+      renderBacktestResult(backtestOutcome.value);
+    } else {
+      console.warn('[Pulso AI] backtest', backtestOutcome.reason);
+      renderBacktestError(backtestOutcome.reason?.message || 'No se pudo completar el backtest.');
+    }
+
+    if (signalsOutcome.status === 'fulfilled') {
+      renderSignalsCard(signalsOutcome.value);
+    } else {
+      console.warn('[Pulso AI] resolver señales', signalsOutcome.reason);
+      try {
+        renderSignalsCard(await readSignals());
+      } catch (error) {
+        console.warn('[Pulso AI] leer señales', error);
+        renderSignalsCard([]);
+      }
+    }
+  } finally {
+    setBacktestBusy(false);
+  }
+}
+
+async function openAccuracy() {
+  if (state.busy || state.preparingLocal || state.testingGemini || state.backtestBusy) return;
+  state.view = 'accuracy';
+  els.viewMain.hidden = true;
+  els.viewSettings.hidden = true;
+  els.viewAccuracy.hidden = false;
+  els.app.scrollTop = 0;
+  state.signalsSnapshot = [];
+  renderSignalsCard([]);
+  try {
+    state.signalsSnapshot = await readSignals();
+  } catch (error) {
+    console.warn('[Pulso AI] no se pudo leer el registro de señales', error);
+  }
+  if (state.view !== 'accuracy') return;
+  renderSignalsCard(state.signalsSnapshot);
+  await refreshAccuracy();
+}
+
+function closeAccuracy() {
+  if (state.backtestBusy) return;
+  state.view = 'main';
+  els.viewAccuracy.hidden = true;
+  els.viewMain.hidden = false;
+  els.app.scrollTop = 0;
+}
+
+/* ------------------------------------------------------------------ */
 /* Ajustes                                                             */
 /* ------------------------------------------------------------------ */
 
@@ -1122,7 +1357,7 @@ function renderSettingsState() {
 }
 
 async function openSettings({ focusGemini = false, selectProvider = null } = {}) {
-  if (state.busy || state.preparingLocal || state.testingGemini) return;
+  if (state.busy || state.preparingLocal || state.testingGemini || state.backtestBusy) return;
 
   if (selectProvider && ['auto', 'local', 'gemini'].includes(selectProvider) && state.settings.provider !== selectProvider) {
     state.settings.provider = selectProvider;
@@ -1138,6 +1373,7 @@ async function openSettings({ focusGemini = false, selectProvider = null } = {})
   state.view = 'settings';
   renderSettingsState();
   els.viewMain.hidden = true;
+  els.viewAccuracy.hidden = true;
   els.viewSettings.hidden = false;
   els.app.scrollTop = 0;
 
@@ -1349,6 +1585,9 @@ function bindEvents() {
   els.openSettingsBtn.addEventListener('click', () => openSettings());
   els.enginePill.addEventListener('click', () => openSettings());
   els.closeSettings.addEventListener('click', closeSettings);
+  els.openAccuracyBtn.addEventListener('click', openAccuracy);
+  els.closeAccuracy.addEventListener('click', closeAccuracy);
+  els.backtestRun.addEventListener('click', () => refreshAccuracy());
 
   els.providerInputs.forEach((input) => {
     input.addEventListener('change', () => {

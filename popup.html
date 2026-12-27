@@ -91,6 +91,12 @@
         </button>
       </div>
       <p class="hint" id="asset-hint">Pares de Binance. «Leer pantalla» analiza el gráfico de la pestaña actual.</p>
+      <button class="accuracy-link" id="open-accuracy" type="button">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4"/><path d="M12 1.5v4M12 18.5v4M1.5 12h4M18.5 12h4"/>
+        </svg>
+        <span>Ver porcentaje de acierto</span>
+      </button>
     </form>
 
     <section id="onboarding" class="card onboarding" hidden aria-live="polite"></section>
@@ -220,6 +226,60 @@
     </footer>
   </main>
 
+  <section id="view-accuracy" hidden>
+    <div class="settings-head">
+      <button class="icon-btn" id="close-accuracy" type="button" aria-label="Volver" title="Volver">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M15 5 8 12l7 7"/>
+        </svg>
+      </button>
+      <div>
+        <h2>Aciertos</h2>
+        <p>Resultados medidos, no la confianza de la IA.</p>
+      </div>
+    </div>
+
+    <div class="card accuracy-card" id="backtest-card">
+      <div class="section-head">
+        <h3>Backtest histórico</h3>
+        <span class="tag" id="backtest-context">—</span>
+      </div>
+      <div class="accuracy-hero">
+        <div class="accuracy-main"><strong id="backtest-rate">—</strong><span>de acierto</span></div>
+        <p class="accuracy-sub" id="backtest-summary">Calculando con velas históricas de Binance…</p>
+      </div>
+      <div class="accuracy-split" id="backtest-split" hidden>
+        <div class="accuracy-mini"><span>COMPRAR</span><strong id="backtest-buy">—</strong><small id="backtest-buy-detail"></small></div>
+        <div class="accuracy-mini sell"><span>VENDER</span><strong id="backtest-sell">—</strong><small id="backtest-sell-detail"></small></div>
+        <div class="accuracy-mini neutral"><span>ESPERAR</span><strong id="backtest-hold">—</strong><small>No cuenta</small></div>
+      </div>
+      <p class="accuracy-note" id="backtest-note"></p>
+      <div class="inline-actions">
+        <button class="primary-btn small" id="backtest-run" type="button">Recalcular</button>
+      </div>
+      <p class="accuracy-fine" id="backtest-meta"></p>
+    </div>
+
+    <div class="card accuracy-card" id="signals-card">
+      <div class="section-head">
+        <h3>Señales de la IA</h3>
+        <span class="tag" id="signals-badge">0 cerradas</span>
+      </div>
+      <div class="accuracy-hero">
+        <div class="accuracy-main"><strong id="signals-rate">—</strong><span>de acierto</span></div>
+        <p class="accuracy-sub" id="signals-summary">Aún no hay señales cerradas.</p>
+      </div>
+      <div class="accuracy-counts">
+        <span class="count-pill win"><strong id="signals-wins">0</strong> aciertos</span>
+        <span class="count-pill loss"><strong id="signals-losses">0</strong> fallos</span>
+        <span class="count-pill pending"><strong id="signals-pending">0</strong> pendientes</span>
+      </div>
+      <ul class="signal-log" id="signals-list" hidden></ul>
+      <p class="accuracy-note" id="signals-note">Cada señal COMPRAR o VENDER de «Analizar con IA» se guarda con su precio de entrada y se compara con el cierre cuando vence su horizonte. Las de «Leer pantalla» no se registran porque el precio leído en la imagen no es verificable.</p>
+      <p class="accuracy-fine">Se necesitan al menos 10 señales cerradas para dar la cifra como orientativa. El registro se guarda solo en este navegador.</p>
+    </div>
+  </section>
+
   <section id="view-settings" hidden>
     <div class="settings-head">
       <button class="icon-btn" id="close-settings" type="button" aria-label="Volver" title="Volver">
@@ -310,9 +370,9 @@
 
     <div class="privacy-note">
       <strong>Privacidad y datos</strong>
-      <p>Los precios vienen de la API pública de Binance. Tu clave de Gemini se guarda en el almacenamiento local de la extensión y solo se envía a Google. Con la IA local, el análisis no sale de tu equipo. Al leer la pantalla, la captura solo se envía a Google si usas Gemini; nunca se guarda en la caché.</p>
+      <p>Los precios vienen de la API pública de Binance. Tu clave de Gemini se guarda en el almacenamiento local de la extensión y solo se envía a Google. Con la IA local, el análisis no sale de tu equipo. Al leer la pantalla, la captura solo se envía a Google si usas Gemini; nunca se guarda en la caché. El registro de señales para medir aciertos se guarda solo en este navegador.</p>
     </div>
-    <p class="version-line">Pulso AI 1.1.0</p>
+    <p class="version-line">Pulso AI 1.2.0</p>
   </section>
 </div>
 <script type="module" src="popup.js"></script>

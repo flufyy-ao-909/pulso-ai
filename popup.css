@@ -230,6 +230,9 @@ html.preview .app {
 .seg-btn.is-active { background: rgba(60, 230, 176, 0.12); color: var(--accent); box-shadow: inset 0 0 0 1px rgba(60, 230, 176, 0.22); }
 .seg-btn:disabled { opacity: 0.55; }
 .hint { margin: -1px 0 0; font-size: 10px; color: var(--muted-2); text-align: center; line-height: 1.4; }
+.accuracy-link { align-self: center; display: inline-flex; align-items: center; gap: 5px; margin-top: -2px; padding: 3px 7px; border: none; border-radius: 7px; background: transparent; color: var(--accent); font-size: 10.5px; font-weight: 700; transition: background 0.15s ease; }
+.accuracy-link:hover:not(:disabled) { background: rgba(60, 230, 176, 0.08); }
+.accuracy-link:disabled { opacity: 0.5; }
 
 /* Botones */
 .primary-btn {
@@ -495,6 +498,46 @@ html.preview .app {
 .disclaimer svg { flex: none; margin-top: 2px; }
 .disclaimer p { margin: 0; font-size: 9.8px; line-height: 1.5; }
 .disclaimer strong { color: #9ba8bd; font-weight: 600; }
+
+/* Aciertos */
+#view-accuracy { padding: 12px 16px 18px; display: flex; flex-direction: column; gap: 11px; }
+.accuracy-card { padding: 14px; }
+.accuracy-hero { display: flex; align-items: center; gap: 14px; }
+.accuracy-main { display: flex; align-items: baseline; gap: 6px; flex: none; }
+.accuracy-main strong { font-family: var(--mono); font-size: 33px; font-weight: 800; letter-spacing: -0.045em; line-height: 1; color: var(--accent); }
+.accuracy-card.is-sell .accuracy-main strong { color: #ff7e8b; }
+.accuracy-card.is-muted .accuracy-main strong { color: var(--muted); }
+.accuracy-main span { font-size: 10px; font-weight: 600; color: var(--muted); }
+.accuracy-sub { margin: 0; font-size: 11.5px; line-height: 1.5; color: var(--text-soft); }
+.accuracy-split { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; margin-top: 12px; }
+.accuracy-mini { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 8px 9px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.06); background: rgba(6, 11, 21, 0.6); }
+.accuracy-mini span { font-size: 8.5px; font-weight: 700; letter-spacing: 0.06em; color: var(--muted); }
+.accuracy-mini strong { font-family: var(--mono); font-size: 14px; font-weight: 700; color: var(--buy); }
+.accuracy-mini.sell strong { color: #ff7e8b; }
+.accuracy-mini.neutral strong { color: var(--hold); }
+.accuracy-mini small { font-size: 9px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.accuracy-note { margin: 10px 0 0; font-size: 10px; line-height: 1.5; color: var(--muted); }
+.accuracy-fine { margin: 8px 0 0; font-size: 9.5px; line-height: 1.45; color: var(--muted-2); }
+.accuracy-counts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.count-pill { display: inline-flex; align-items: baseline; gap: 4px; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.035); font-size: 10px; color: var(--muted); }
+.count-pill strong { font-family: var(--mono); font-size: 11.5px; color: var(--text); }
+.count-pill.win strong { color: var(--buy); }
+.count-pill.loss strong { color: #ff7e8b; }
+.count-pill.pending strong { color: var(--hold); }
+.signal-log { list-style: none; margin: 11px 0 0; padding: 0; display: flex; flex-direction: column; gap: 7px; }
+.signal-log-item { display: flex; flex-direction: column; gap: 3px; padding: 8px 9px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.06); background: rgba(6, 11, 21, 0.5); }
+.log-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.log-signal { font-size: 9px; font-weight: 800; padding: 2px 5px; border-radius: 5px; flex: none; }
+.log-signal.is-buy { color: var(--buy); background: rgba(60, 230, 176, 0.1); }
+.log-signal.is-sell { color: #ff7e8b; background: rgba(255, 92, 108, 0.1); }
+.log-pair { font-size: 11.5px; font-weight: 700; color: var(--text); white-space: nowrap; }
+.log-tf { font-size: 9px; color: var(--muted); white-space: nowrap; }
+.log-result { margin-left: auto; font-size: 9px; font-weight: 700; padding: 2px 6px; border-radius: 6px; white-space: nowrap; flex: none; }
+.log-result.is-win { color: var(--buy); background: rgba(60, 230, 176, 0.1); }
+.log-result.is-loss { color: #ff7e8b; background: rgba(255, 92, 108, 0.1); }
+.log-result.is-pending { color: var(--hold); background: rgba(245, 185, 66, 0.1); }
+.log-detail { font-family: var(--mono); font-size: 9.5px; color: var(--muted); overflow-wrap: anywhere; }
+.log-meta { font-size: 9px; color: var(--muted-2); }
 
 /* Ajustes */
 #view-settings { padding: 12px 16px 18px; display: flex; flex-direction: column; gap: 11px; }

@@ -1,0 +1,345 @@
+/**
+ * Medición de aciertos: backtest histórico sobre velas de Binance y
+ * registro de las señales reales de la IA comparadas con el precio posterior.
+ */
+import { emaSeries, macdSeries, rsiSeries, trendFromEma } from './indicators.js';
+import { TIMEFRAMES, MarketError, fetchKlines } from './market.js';
+import { readSignals, writeSignals } from './storage.js';
+
+export const EVAL_HORIZONS = {
+  '15m': { candles: 16, label: '4 horas' },
+  '1h': { candles: 24, label: '1 día' },
+  '4h': { candles: 12, label: '2 días' },
+  '1d': { candles: 7, label: '7 días' },
+};
+
+export const TIMEFRAME_MS = {
+  '15m': 15 * 60 * 1000,
+  '1h': 60 * 60 * 1000,
+  '4h': 4 * 60 * 60 * 1000,
+  '1d': 24 * 60 * 60 * 1000,
+};
+
+export const BACKTEST_RULE_TEXT = 'Regla técnica: tendencia EMA 20/50/200, MACD y RSI. Compra si al menos 2 de 3 son alcistas; vende si al menos 2 de 3 son bajistas. Acierto = el cierre N velas después se movió en la dirección de la señal. Sin comisiones ni deslizamiento.';
+
+const MIN_BACKTEST_CANDLES = 230;
+const BACKTEST_START_INDEX = 200;
+const MAX_SIGNALS = 200;
+
+function round1(value) {
+  return Math.round(value * 10) / 10;
+}
+
+function rateOf(wins, total) {
+  return total > 0 ? round1((wins / total) * 100) : null;
+}
+
+/**
+ * Voto técnico determinista en un punto del histórico.
+ * Devuelve COMPRAR, VENDER o ESPERAR.
+ */
+export function technicalVote({ price, ema20, ema50, ema200, macdHistogram, rsi }) {
+  let score = 0;
+  const trend = trendFromEma(price, ema20, ema50, ema200).label;
+  if (trend === 'Alcista') score += 1;
+  else if (trend === 'Bajista') score -= 1;
+
+  if (typeof macdHistogram === 'number' && Number.isFinite(macdHistogram)) {
+    if (macdHistogram > 0) score += 1;
+    else if (macdHistogram < 0) score -= 1;
+  }
+
+  if (typeof rsi === 'number' && Number.isFinite(rsi)) {
+    if (rsi >= 55) score += 1;
+    else if (rsi <= 45) score -= 1;
+  }
+
+  if (score >= 2) return 'COMPRAR';
+  if (score <= -2) return 'VENDER';
+  return 'ESPERAR';
+}
+
+/**
+ * Backtest puro. Recibe velas cerradas y evalúa la regla técnica en cada vela.
+ * Una operación entra al cierre de la vela i y se compara con el cierre de i + horizonte.
+ */
+export function evaluateBacktest(candles, { timeframe = '1h', horizonCandles } = {}) {
+  const horizon = Number.isInteger(horizonCandles) && horizonCandles > 0
+    ? horizonCandles
+    : (EVAL_HORIZONS[timeframe]?.candles || 24);
+  const list = Array.isArray(candles) ? candles : [];
+  const first = list[0] || null;
+  const last = list[list.length - 1] || null;
+  const empty = {
+    winRate: null,
+    wins: 0,
+    losses: 0,
+    trades: 0,
+    buy: { trades: 0, wins: 0, winRate: null },
+    sell: { trades: 0, wins: 0, winRate: null },
+    neutralSignals: 0,
+    candlesEvaluated: 0,
+    candlesTotal: list.length,
+    horizonCandles: horizon,
+    periodStart: first ? first.time : null,
+    periodEnd: last ? (last.closeTime || last.time) : null,
+  };
+
+  if (list.length < BACKTEST_START_INDEX + 5 + horizon) return empty;
+
+  const closes = list.map((candle) => candle.close);
+  const ema20 = emaSeries(closes, 20);
+  const ema50 = emaSeries(closes, 50);
+  const ema200 = emaSeries(closes, 200);
+  const rsi = rsiSeries(closes, 14);
+  const { histogram } = macdSeries(closes);
+
+  let wins = 0;
+  let losses = 0;
+  let trades = 0;
+  let buyTrades = 0;
+  let buyWins = 0;
+  let sellTrades = 0;
+  let sellWins = 0;
+  let neutralSignals = 0;
+  let evaluated = 0;
+
+  const lastIndex = list.length - 1 - horizon;
+  for (let i = BACKTEST_START_INDEX; i <= lastIndex; i += 1) {
+    const price = closes[i];
+    if (!(price > 0)) continue;
+    evaluated += 1;
+
+    const signal = technicalVote({
+      price,
+      ema20: ema20[i],
+      ema50: ema50[i],
+      ema200: ema200[i],
+      macdHistogram: histogram[i],
+      rsi: rsi[i],
+    });
+    if (signal === 'ESPERAR') {
+      neutralSignals += 1;
+      continue;
+    }
+
+    const exit = closes[i + horizon];
+    const win = signal === 'COMPRAR' ? exit > price : exit < price;
+    trades += 1;
+    if (win) wins += 1;
+    else losses += 1;
+
+    if (signal === 'COMPRAR') {
+      buyTrades += 1;
+      if (win) buyWins += 1;
+    } else {
+      sellTrades += 1;
+      if (win) sellWins += 1;
+    }
+  }
+
+  return {
+    winRate: rateOf(wins, trades),
+    wins,
+    losses,
+    trades,
+    buy: { trades: buyTrades, wins: buyWins, winRate: rateOf(buyWins, buyTrades) },
+    sell: { trades: sellTrades, wins: sellWins, winRate: rateOf(sellWins, sellTrades) },
+    neutralSignals,
+    candlesEvaluated: evaluated,
+    candlesTotal: list.length,
+    horizonCandles: horizon,
+    periodStart: list[BACKTEST_START_INDEX].time,
+    periodEnd: list[list.length - 1].closeTime || list[list.length - 1].time,
+  };
+}
+
+/**
+ * Descarga velas históricas de Binance y ejecuta el backtest.
+ */
+export async function runBacktest(inputSymbol, timeframe = '1h', { fetchImpl, limit = 1000, bases, timeoutMs } = {}) {
+  if (!TIMEFRAMES.includes(timeframe) || !EVAL_HORIZONS[timeframe]) {
+    throw new MarketError('La temporalidad seleccionada no es válida.', 'INVALID_TIMEFRAME');
+  }
+  const data = await fetchKlines(inputSymbol, timeframe, { fetchImpl, limit, bases, timeoutMs });
+  // La última vela puede estar abierta: solo se usan velas cerradas.
+  const closed = data.candles.slice(0, -1);
+  if (closed.length < MIN_BACKTEST_CANDLES) {
+    throw new MarketError(
+      `Binance solo devolvió ${closed.length} velas cerradas para ${data.pair}. Prueba otro activo o temporalidad.`,
+      'INSUFFICIENT_DATA',
+    );
+  }
+  const metrics = evaluateBacktest(closed, { timeframe });
+  return {
+    ...metrics,
+    symbol: data.symbol,
+    pair: data.pair,
+    timeframe,
+    horizonLabel: EVAL_HORIZONS[timeframe].label,
+    totalCandles: closed.length,
+    source: 'Binance spot',
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Registro de señales reales de la IA                                 */
+/* ------------------------------------------------------------------ */
+
+export function buildSignalRecord(result, { now = Date.now() } = {}) {
+  const analysis = result?.analysis;
+  const signal = analysis?.signal;
+  if (!['COMPRAR', 'VENDER'].includes(signal)) return null;
+  const timeframe = result?.timeframe;
+  const horizon = EVAL_HORIZONS[timeframe];
+  if (!horizon) return null;
+  const entryPrice = Number(result?.price);
+  if (!(entryPrice > 0) || !Number.isFinite(entryPrice)) return null;
+  if (!result?.symbol) return null;
+
+  const analyzedAt = Number.isFinite(Number(result.analyzedAt)) ? Number(result.analyzedAt) : now;
+  const dueAt = analyzedAt + horizon.candles * TIMEFRAME_MS[timeframe];
+  return {
+    id: `${result.symbol}|${timeframe}|${analyzedAt}`,
+    symbol: result.symbol,
+    pair: result.pair || result.symbol,
+    timeframe,
+    signal,
+    confidence: Number.isFinite(Number(analysis.confidence)) ? Math.round(Number(analysis.confidence)) : 0,
+    entryPrice,
+    createdAt: analyzedAt,
+    dueAt,
+    horizonCandles: horizon.candles,
+    horizonLabel: horizon.label,
+    provider: {
+      kind: result.provider?.kind || '',
+      model: result.provider?.model || '',
+    },
+    status: 'pendiente',
+    exitPrice: null,
+    resolvedAt: null,
+    changePct: null,
+  };
+}
+
+function isValidRecord(record) {
+  return Boolean(record)
+    && typeof record === 'object'
+    && typeof record.id === 'string'
+    && typeof record.symbol === 'string'
+    && typeof record.timeframe === 'string'
+    && ['COMPRAR', 'VENDER'].includes(record.signal)
+    && Number.isFinite(Number(record.createdAt))
+    && Number.isFinite(Number(record.dueAt))
+    && Number(record.entryPrice) > 0
+    && ['pendiente', 'acierto', 'fallo', 'descartada'].includes(record.status);
+}
+
+/**
+ * Guarda una señal COMPRAR/VENDER de la IA. Evita duplicar señales pendientes
+ * del mismo activo y temporalidad.
+ */
+export async function registerSignal(result, { read = readSignals, write = writeSignals, now = Date.now() } = {}) {
+  const record = buildSignalRecord(result, { now });
+  if (!record) return null;
+
+  const stored = await read();
+  const records = (Array.isArray(stored) ? stored : []).filter(isValidRecord);
+  const pendingSame = records.some((item) => (
+    item.status === 'pendiente' && item.symbol === record.symbol && item.timeframe === record.timeframe
+  ));
+  const veryRecent = records.some((item) => (
+    item.symbol === record.symbol
+    && item.timeframe === record.timeframe
+    && Math.abs(Number(item.createdAt) - record.createdAt) < 60000
+  ));
+  if (pendingSame || veryRecent) return null;
+
+  records.unshift(record);
+  await write(records.slice(0, MAX_SIGNALS));
+  return record;
+}
+
+/**
+ * Resuelve las señales pendientes cuyo horizonte ya venció usando velas de Binance.
+ * Un acierto es un movimiento del precio en la dirección de la señal.
+ */
+export async function resolvePendingSignals({
+  now = Date.now(),
+  fetchKlinesImpl = fetchKlines,
+  read = readSignals,
+  write = writeSignals,
+  maxChecks = 12,
+} = {}) {
+  const stored = await read();
+  const records = (Array.isArray(stored) ? stored : []).filter(isValidRecord).map((item) => ({ ...item }));
+  let changed = false;
+  let checks = 0;
+
+  for (const record of records) {
+    if (record.status !== 'pendiente') continue;
+    if (now < Number(record.dueAt)) continue;
+    if (checks >= maxChecks) break;
+    checks += 1;
+
+    try {
+      const raw = await fetchKlinesImpl(record.symbol, record.timeframe, {
+        startTime: Number(record.createdAt),
+        limit: Math.min(1000, (Number(record.horizonCandles) || 24) + 3),
+      });
+      const candles = Array.isArray(raw) ? raw : (Array.isArray(raw?.candles) ? raw.candles : []);
+      const target = candles.find((candle) => (
+        Number.isFinite(candle?.closeTime)
+        && candle.closeTime >= Number(record.dueAt)
+        && Number(candle.close) > 0
+      ));
+      if (!target) continue;
+
+      const entry = Number(record.entryPrice);
+      const exit = Number(target.close);
+      const win = record.signal === 'COMPRAR' ? exit > entry : exit < entry;
+      record.exitPrice = exit;
+      record.resolvedAt = target.closeTime;
+      record.changePct = Math.round(((exit - entry) / entry) * 10000) / 100;
+      record.status = win ? 'acierto' : 'fallo';
+      changed = true;
+    } catch (error) {
+      if (error instanceof MarketError && error.code === 'INVALID_SYMBOL') {
+        record.status = 'descartada';
+        record.resolvedAt = now;
+        changed = true;
+      }
+      // Errores de red o límites: la señal sigue pendiente para el próximo intento.
+    }
+  }
+
+  if (changed) await write(records);
+  return records;
+}
+
+export function summarizeSignalLog(records) {
+  const list = (Array.isArray(records) ? records : []).filter(isValidRecord);
+  const resolved = list.filter((item) => item.status === 'acierto' || item.status === 'fallo');
+  const wins = resolved.filter((item) => item.status === 'acierto').length;
+  const losses = resolved.length - wins;
+  const pending = list.filter((item) => item.status === 'pendiente').length;
+  const discarded = list.filter((item) => item.status === 'descartada').length;
+  const bySignal = (signal) => {
+    const items = resolved.filter((item) => item.signal === signal);
+    const signalWins = items.filter((item) => item.status === 'acierto').length;
+    return { resolved: items.length, wins: signalWins, rate: rateOf(signalWins, items.length) };
+  };
+
+  return {
+    total: list.length,
+    resolved: resolved.length,
+    wins,
+    losses,
+    pending,
+    discarded,
+    rate: rateOf(wins, resolved.length),
+    buy: bySignal('COMPRAR'),
+    sell: bySignal('VENDER'),
+    recent: list.slice(0, 6),
+  };
+}

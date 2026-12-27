@@ -120,8 +120,11 @@ function parseKlines(rows) {
   if (!Array.isArray(rows)) return candles;
   for (const row of rows) {
     if (!Array.isArray(row) || row.length < 6) continue;
+    const time = Number(row[0]);
+    const closeTime = Number(row[6]);
     const candle = {
-      time: Number(row[0]),
+      time,
+      closeTime: Number.isFinite(closeTime) ? closeTime : time,
       open: Number(row[1]),
       high: Number(row[2]),
       low: Number(row[3]),
@@ -146,6 +149,52 @@ function positiveNumber(value) {
 /**
  * Obtiene velas y ticker 24 h de Binance y calcula los indicadores.
  */
+/**
+ * Descarga velas públicas de Binance. Se usa en el backtest y en la resolución
+ * de las señales registradas.
+ */
+export async function fetchKlines(inputSymbol, timeframe = '1h', options = {}) {
+  const symbol = normalizeSymbol(inputSymbol);
+  if (!TIMEFRAMES.includes(timeframe)) {
+    throw new MarketError('La temporalidad seleccionada no es válida.', 'INVALID_TIMEFRAME');
+  }
+  const fetchImpl = options.fetchImpl || fetch;
+  const bases = options.bases || BINANCE_BASES;
+  const timeoutMs = options.timeoutMs || 12000;
+  const limitValue = Number(options.limit);
+  const limit = Math.min(1000, Math.max(1, Number.isFinite(limitValue) ? Math.trunc(limitValue) : 500));
+  const { pair } = pairParts(symbol);
+
+  const params = new URLSearchParams({ symbol, interval: timeframe, limit: String(limit) });
+  if (Number.isFinite(Number(options.startTime))) params.set('startTime', String(Math.trunc(Number(options.startTime))));
+  if (Number.isFinite(Number(options.endTime))) params.set('endTime', String(Math.trunc(Number(options.endTime))));
+
+  let lastError = null;
+  for (const baseUrl of bases) {
+    try {
+      const raw = await requestJson(`${baseUrl}/api/v3/klines?${params.toString()}`, fetchImpl, timeoutMs);
+      if (!Array.isArray(raw)) {
+        throw new MarketError('Binance devolvió una respuesta inesperada.', 'HTTP_ERROR');
+      }
+      return { symbol, pair, timeframe, candles: parseKlines(raw), source: 'Binance spot' };
+    } catch (error) {
+      if (error instanceof MarketError) {
+        if (error.code === 'INVALID_SYMBOL') {
+          throw new MarketError(
+            `No encontramos el par ${pair} en Binance. Prueba con BTC, ETH o SOL, o escribe el par completo.`,
+            'INVALID_SYMBOL',
+          );
+        }
+        if (error.code === 'RATE_LIMIT') throw error;
+      }
+      lastError = error;
+    }
+  }
+
+  if (lastError instanceof MarketError) throw lastError;
+  throw new MarketError('No se pudieron obtener las velas de Binance. Revisa tu conexión e inténtalo de nuevo.', 'NETWORK');
+}
+
 export async function fetchMarketData(inputSymbol, timeframe = '1h', options = {}) {
   const symbol = normalizeSymbol(inputSymbol);
   if (!TIMEFRAMES.includes(timeframe)) {

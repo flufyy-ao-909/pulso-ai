@@ -2,6 +2,7 @@ import { TIMEFRAMES } from './market.js';
 
 const SETTINGS_KEY = 'pulso.settings.v1';
 const CACHE_KEY = 'pulso.cache.v1';
+const SIGNALS_KEY = 'pulso.signals.v1';
 const PROVIDERS = ['auto', 'local', 'gemini'];
 
 export const DEFAULT_SETTINGS = {
@@ -83,4 +84,13 @@ export async function writeCache(entry) {
 
 export async function clearCache() {
   await writeRaw(CACHE_KEY, null);
+}
+
+export async function readSignals() {
+  const stored = await readRaw(SIGNALS_KEY);
+  return Array.isArray(stored) ? stored : [];
+}
+
+export async function writeSignals(records) {
+  await writeRaw(SIGNALS_KEY, Array.isArray(records) ? records : []);
 }

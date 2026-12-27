@@ -12,6 +12,7 @@ Extensión de Chrome y Edge que analiza criptomonedas con inteligencia artificia
 - Plan sugerido: entrada, objetivo, stop loss y relación riesgo/beneficio. El plan se descarta si los niveles no son coherentes.
 - Gráfico de precio y temporalidades de 15 minutos, 1 hora, 4 horas y 1 día.
 - **Leer pantalla**: captura la pestaña visible, detecta si hay un gráfico y lo analiza con visión. Si la pantalla no es de trading, lo indica sin forzar una señal.
+- **Aciertos**: porcentaje medido de dos formas: un backtest histórico sobre velas de Binance (regla EMA + MACD + RSI) y un registro de las señales reales de la IA comparadas con el precio posterior.
 - Caché de 2 minutos para no repetir llamadas a la IA al reabrir el popup. Las capturas de pantalla nunca se guardan.
 - Dos motores de IA:
   - **IA local**: Gemini Nano en Chrome, gratis y en tu equipo.
@@ -21,7 +22,7 @@ Extensión de Chrome y Edge que analiza criptomonedas con inteligencia artificia
 
 ### Desde una release
 
-1. Descarga `pulso-ai-v1.1.0.zip` desde la página de releases.
+1. Descarga `pulso-ai-v1.2.0.zip` desde la página de releases.
 2. Descomprime el archivo.
 3. Abre `chrome://extensions` o `edge://extensions`.
 4. Activa el **modo desarrollador**.
@@ -50,6 +51,13 @@ Extensión de Chrome y Edge que analiza criptomonedas con inteligencia artificia
 
 La lectura de pantalla necesita visión: la IA local en Chrome si el modelo admite imágenes o, si no, Google Gemini con clave. En Edge hace falta la clave de Gemini. No funciona en páginas internas del navegador (`chrome://`, `edge://`) ni en algunas páginas restringidas.
 
+### Porcentaje de acierto
+
+Pulsa **Ver porcentaje de acierto** debajo del formulario. La vista de Aciertos usa el activo y la temporalidad seleccionados y muestra dos cifras distintas:
+
+- **Backtest histórico**: descarga 1000 velas de Binance del par actual, usa las cerradas y evalúa la regla técnica en cada vela. La regla es: tendencia EMA 20/50/200, MACD y RSI; compra si al menos 2 de 3 son alcistas y vende si al menos 2 de 3 son bajistas. Una operación entra al cierre de la vela y se compara con el cierre N velas después (16 en 15m, 24 en 1h, 12 en 4h y 7 en 1d). Muestra el porcentaje total, el desglose de COMPRAR y VENDER, y cuántas veces la regla dijo ESPERAR (no cuenta). Es una medida real de esa regla técnica, no de la IA.
+- **Señales de la IA**: cada señal COMPRAR o VENDER de **Analizar con IA** se guarda con su precio de entrada y su horizonte. Al abrir Aciertos, las señales vencidas se comparan con el cierre de la vela posterior en Binance y se marcan como acierto o fallo. Las señales ESPERAR no cuentan porque no tienen dirección. Las de **Leer pantalla** no se registran porque el precio leído en la imagen no es verificable. Con menos de 10 señales cerradas la cifra es solo orientativa.
+
 ### Motor de IA
 
 - **Automático** (recomendado): usa la IA local si está lista. Si no, usa Google Gemini.
@@ -64,6 +72,7 @@ El plan gratuito de Gemini tiene límites de uso. Pulso AI elige automáticament
 - `activeTab`: solo al pulsar **Leer pantalla** permite capturar la parte visible de la pestaña actual. No se pide acceso a todas las webs.
 - `data-api.binance.vision` y `api.binance.com`: lectura de velas y precios públicos.
 - `generativelanguage.googleapis.com`: solo se usa si eliges Google Gemini. Se envía un resumen numérico del mercado o la captura que analices con **Leer pantalla**.
+- El registro de señales para medir aciertos se guarda solo en el almacenamiento local de la extensión. Guarda hasta 200 señales con su activo, precio y resultado.
 
 Con la IA local, el análisis y la captura no salen de tu equipo. Con Google Gemini, la captura se envía a Google solo cuando pulsas **Leer pantalla**; no se guarda en disco ni en la caché. Pulso AI no lee la pantalla por su cuenta.
 
@@ -76,7 +85,8 @@ src/market.js                       Binance, símbolos y snapshot para la IA
 src/indicators.js                   Indicadores técnicos
 src/ai.js                           Prompt API local, Gemini, visión y validación de respuestas
 src/screen.js                       Captura de la pestaña visible y optimización de la imagen
-src/storage.js                      Ajustes y caché
+src/accuracy.js                     Backtest, registro de señales y resolución de aciertos
+src/storage.js                      Ajustes, caché y registro de señales
 icons/                              Iconos de la extensión
 ```
 
@@ -85,10 +95,15 @@ icons/                              Iconos de la extensión
 - Solo analiza pares disponibles en Binance Spot.
 - Usa datos técnicos de precio y volumen. No lee noticias ni datos fundamentales.
 - **Leer pantalla** solo analiza la parte visible de la pestaña actual. La calidad depende de la imagen: zoom, solapamientos o gráficos muy pequeños pueden reducir la precisión. No hace capturas en segundo plano.
+- El backtest mide una regla técnica fija con los indicadores que recibe la IA; no ejecuta la IA sobre el pasado ni predice el futuro. No incluye comisiones, deslizamiento ni impuestos. Los resultados pasados no garantizan resultados futuros.
+- El porcentaje de las señales de la IA empieza sin datos: se llena con las señales COMPRAR o VENDER que generes y que ya hayan vencido. Con pocas señales la cifra no es fiable.
+- La lectura de pantalla no se registra en el historial de aciertos.
 - La confianza es una estimación de la IA, no una probabilidad estadística verificada.
 - Las señales pueden fallar. Verifica siempre antes de operar y no inviertas dinero que no puedas perder.
 
 ## Versión
+
+`1.2.0` — añade la medición de aciertos: backtest histórico y registro de señales de la IA.
 
 `1.1.0` — añade la lectura de pantalla con visión.
 
