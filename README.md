@@ -11,7 +11,8 @@ Extensión de Chrome y Edge que analiza criptomonedas con inteligencia artificia
 - Señal de la IA: **COMPRAR**, **VENDER** o **ESPERAR**, con confianza estimada, resumen, motivos y riesgos.
 - Plan sugerido: entrada, objetivo, stop loss y relación riesgo/beneficio. El plan se descarta si los niveles no son coherentes.
 - Gráfico de precio y temporalidades de 15 minutos, 1 hora, 4 horas y 1 día.
-- Caché de 2 minutos para no repetir llamadas a la IA al reabrir el popup.
+- **Leer pantalla**: captura la pestaña visible, detecta si hay un gráfico y lo analiza con visión. Si la pantalla no es de trading, lo indica sin forzar una señal.
+- Caché de 2 minutos para no repetir llamadas a la IA al reabrir el popup. Las capturas de pantalla nunca se guardan.
 - Dos motores de IA:
   - **IA local**: Gemini Nano en Chrome, gratis y en tu equipo.
   - **Google Gemini**: en la nube, con una clave API gratuita.
@@ -20,7 +21,7 @@ Extensión de Chrome y Edge que analiza criptomonedas con inteligencia artificia
 
 ### Desde una release
 
-1. Descarga `pulso-ai-v1.0.0.zip` desde la página de releases.
+1. Descarga `pulso-ai-v1.1.0.zip` desde la página de releases.
 2. Descomprime el archivo.
 3. Abre `chrome://extensions` o `edge://extensions`.
 4. Activa el **modo desarrollador**.
@@ -38,12 +39,21 @@ Extensión de Chrome y Edge que analiza criptomonedas con inteligencia artificia
 1. Abre el popup de Pulso AI.
 2. Escribe un activo (`BTC`, `ETH`, `SOL`, `PEPE/USDT`…) o pulsa una moneda rápida.
 3. Elige la temporalidad.
-4. Pulsa **Analizar con IA**.
+4. Pulsa **Analizar con IA** para analizar el par con datos de Binance.
+
+### Leer pantalla
+
+1. Abre en la pestaña actual una web con un gráfico de trading (por ejemplo TradingView o Binance).
+2. Pulsa el icono de Pulso AI para abrir el popup.
+3. Pulsa **Leer pantalla**.
+4. Pulso AI captura la parte visible de la pestaña, la analiza con visión y muestra la captura, la señal, el plan y los motivos. El análisis de pantalla no se guarda en la caché.
+
+La lectura de pantalla necesita visión: la IA local en Chrome si el modelo admite imágenes o, si no, Google Gemini con clave. En Edge hace falta la clave de Gemini. No funciona en páginas internas del navegador (`chrome://`, `edge://`) ni en algunas páginas restringidas.
 
 ### Motor de IA
 
 - **Automático** (recomendado): usa la IA local si está lista. Si no, usa Google Gemini.
-- **IA local**: requiere Chrome de escritorio reciente con hardware compatible. La primera vez descarga el modelo. En Edge no está disponible.
+- **IA local**: requiere Chrome de escritorio reciente con hardware compatible. La primera vez descarga el modelo. En Edge no está disponible. Para leer pantalla, el modelo local debe admitir imágenes; si no, usa Google Gemini.
 - **Google Gemini**: pega una clave de [Google AI Studio](https://aistudio.google.com/app/apikey) en Ajustes y pulsa **Guardar y probar**.
 
 El plan gratuito de Gemini tiene límites de uso. Pulso AI elige automáticamente un modelo Flash compatible.
@@ -51,10 +61,11 @@ El plan gratuito de Gemini tiene límites de uso. Pulso AI elige automáticament
 ## Privacidad y permisos
 
 - `storage`: guarda ajustes, la clave de Gemini y la última caché en el navegador. La clave no se sincroniza.
+- `activeTab`: solo al pulsar **Leer pantalla** permite capturar la parte visible de la pestaña actual. No se pide acceso a todas las webs.
 - `data-api.binance.vision` y `api.binance.com`: lectura de velas y precios públicos.
-- `generativelanguage.googleapis.com`: solo se usa si eliges Google Gemini. Se envía un resumen numérico del mercado, sin datos personales.
+- `generativelanguage.googleapis.com`: solo se usa si eliges Google Gemini. Se envía un resumen numérico del mercado o la captura que analices con **Leer pantalla**.
 
-Con la IA local, el análisis no sale de tu equipo. La clave de Gemini solo se envía a Google.
+Con la IA local, el análisis y la captura no salen de tu equipo. Con Google Gemini, la captura se envía a Google solo cuando pulsas **Leer pantalla**; no se guarda en disco ni en la caché. Pulso AI no lee la pantalla por su cuenta.
 
 ## Estructura
 
@@ -63,7 +74,8 @@ manifest.json
 popup.html / popup.css / popup.js   Interfaz y controlador
 src/market.js                       Binance, símbolos y snapshot para la IA
 src/indicators.js                   Indicadores técnicos
-src/ai.js                           Prompt API local, Gemini y validación de respuestas
+src/ai.js                           Prompt API local, Gemini, visión y validación de respuestas
+src/screen.js                       Captura de la pestaña visible y optimización de la imagen
 src/storage.js                      Ajustes y caché
 icons/                              Iconos de la extensión
 ```
@@ -72,9 +84,12 @@ icons/                              Iconos de la extensión
 
 - Solo analiza pares disponibles en Binance Spot.
 - Usa datos técnicos de precio y volumen. No lee noticias ni datos fundamentales.
+- **Leer pantalla** solo analiza la parte visible de la pestaña actual. La calidad depende de la imagen: zoom, solapamientos o gráficos muy pequeños pueden reducir la precisión. No hace capturas en segundo plano.
 - La confianza es una estimación de la IA, no una probabilidad estadística verificada.
 - Las señales pueden fallar. Verifica siempre antes de operar y no inviertas dinero que no puedas perder.
 
 ## Versión
+
+`1.1.0` — añade la lectura de pantalla con visión.
 
 `1.0.0` — primera versión pública.

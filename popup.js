@@ -15,9 +15,12 @@ import {
   prepareLocalAI,
   analyzeWithLocal,
   analyzeWithGemini,
+  analyzeScreenWithLocal,
+  analyzeScreenWithGemini,
   testGeminiConnection,
   AIError,
 } from './src/ai.js';
+import { captureVisibleTab, optimizeScreenshot, ScreenError } from './src/screen.js';
 
 const CACHE_TTL_MS = 120000;
 const RING_CIRCUMFERENCE = 2 * Math.PI * 24;
@@ -42,8 +45,13 @@ const els = {
   analyzeBtnLabel: $('analyze-btn-label'),
   analyzeSpinner: $('analyze-spinner'),
   analyzeIcon: $('analyze-icon'),
+  screenBtn: $('screen-btn'),
+  screenBtnLabel: $('screen-btn-label'),
+  screenSpinner: $('screen-spinner'),
+  screenIcon: $('screen-icon'),
   onboarding: $('onboarding'),
   loading: $('loading'),
+  loadingTitle: $('loading-title'),
   loadingStage: $('loading-stage'),
   loadingProgress: $('loading-progress'),
   loadingProgressBar: $('loading-progress-bar'),
@@ -53,6 +61,14 @@ const els = {
   errorRetry: $('error-retry'),
   errorSettings: $('error-settings'),
   result: $('result'),
+  marketCard: $('market-card'),
+  screenCard: $('screen-card'),
+  resScreenImg: $('res-screen-img'),
+  resScreenAsset: $('res-screen-asset'),
+  resScreenTf: $('res-screen-tf'),
+  resScreenPrice: $('res-screen-price'),
+  resScreenDesc: $('res-screen-desc'),
+  resScreenNote: $('res-screen-note'),
   resPair: $('res-pair'),
   resTimeframe: $('res-timeframe'),
   resPrice: $('res-price'),
@@ -62,6 +78,7 @@ const els = {
   resCandleInfo: $('res-candle-info'),
   resDataTime: $('res-data-time'),
   signalCard: $('signal-card'),
+  planCard: $('plan-card'),
   resSignalIcon: $('res-signal-icon'),
   resSignal: $('res-signal'),
   resSignalSub: $('res-signal-sub'),
@@ -85,6 +102,7 @@ const els = {
   resReasons: $('res-reasons'),
   risksCard: $('risks-card'),
   resRisks: $('res-risks'),
+  techCard: $('tech-card'),
   resTech: $('res-tech'),
   resTechNote: $('res-tech-note'),
   resCacheNote: $('res-cache-note'),
@@ -115,6 +133,8 @@ const state = {
   view: 'main',
   panel: 'none',
   lastResult: null,
+  lastAction: 'market',
+  busyMode: 'market',
   settingsDirty: false,
   preview: !isExtensionContext,
 };
@@ -215,10 +235,12 @@ function relativeAge(timestamp) {
   return `hace ${minutes} min`;
 }
 
-function providerDisplay(provider) {
-  if (!provider) return 'IA';
-  if (provider.kind === 'local') return 'IA local · Gemini Nano';
-  return `Google Gemini · ${provider.model || 'modelo automático'}`;
+function providerDisplay(provider, vision = false) {
+  if (!provider) return vision ? 'IA · visión' : 'IA';
+  const base = provider.kind === 'local'
+    ? 'IA local · Gemini Nano'
+    : `Google Gemini · ${provider.model || 'modelo automático'}`;
+  return vision ? `${base} · visión` : base;
 }
 
 /* ------------------------------------------------------------------ */
@@ -289,17 +311,24 @@ function updateHeaderEngine() {
   els.enginePill.title = 'Cambiar motor de IA';
 }
 
-function setBusy(busy) {
+function setBusy(busy, mode = null) {
   state.busy = busy;
+  if (mode) state.busyMode = mode;
+  const busyMarket = busy && state.busyMode === 'market';
+  const busyScreen = busy && state.busyMode === 'screen';
   els.analyzeBtn.disabled = busy;
+  els.screenBtn.disabled = busy;
   els.openSettingsBtn.disabled = busy;
   els.enginePill.disabled = busy;
   els.assetInput.disabled = busy;
   els.chips.forEach((chip) => { chip.disabled = busy; });
   els.segBtns.forEach((button) => { button.disabled = busy; });
-  els.analyzeBtnLabel.textContent = busy ? 'Analizando…' : 'Analizar con IA';
-  els.analyzeSpinner.hidden = !busy;
-  els.analyzeIcon.hidden = busy;
+  els.analyzeBtnLabel.textContent = busyMarket ? 'Analizando…' : 'Analizar con IA';
+  els.analyzeSpinner.hidden = !busyMarket;
+  els.analyzeIcon.hidden = busyMarket;
+  els.screenBtnLabel.textContent = busyScreen ? 'Leyendo…' : 'Leer pantalla';
+  els.screenSpinner.hidden = !busyScreen;
+  els.screenIcon.hidden = busyScreen;
 }
 
 function setMainPanel(panel) {
@@ -343,12 +372,23 @@ function normalizeError(error) {
       GEMINI_BLOCKED: 'Respuesta bloqueada',
       GEMINI_TRUNCATED: 'Respuesta incompleta',
       GEMINI_EMPTY: 'Respuesta vacía',
+      SCREEN_NO_PROVIDER: 'Configura la IA para leer la pantalla',
+      SCREEN_IMAGE: 'Captura no válida',
       PARSE_ERROR: 'Respuesta de IA no válida',
       TIMEOUT: 'Tiempo de espera agotado',
       NETWORK: 'Sin conexión',
       ABORTED: 'Análisis cancelado',
     };
     return { title: titles[error.code] || 'La IA no pudo completar el análisis', message: error.message };
+  }
+  if (error instanceof ScreenError) {
+    const titles = {
+      SCREEN_PERMISSION: 'Permiso de captura requerido',
+      SCREEN_RESTRICTED: 'Página no disponible',
+      SCREEN_UNAVAILABLE: 'Solo disponible en la extensión',
+      SCREEN_CAPTURE: 'No se pudo leer la pantalla',
+    };
+    return { title: titles[error.code] || 'No se pudo leer la pantalla', message: error.message };
   }
   if (error instanceof MarketError) {
     return { title: 'No se pudieron obtener los datos', message: error.message };
@@ -380,12 +420,16 @@ async function refreshLocalStatus() {
  * Devuelve {kind:'local'} | {kind:'gemini', apiKey} | null.
  * En modo manual puede iniciar la descarga del modelo local.
  */
-async function resolveProvider({ manual }) {
+async function resolveProvider({ manual, mode = 'market' } = {}) {
   const provider = state.settings.provider;
   const key = state.settings.apiKey;
+  const screen = mode === 'screen';
   let local = state.localStatus;
 
-  if (manual) {
+  if (screen) {
+    // La visión local puede no estar disponible aunque el texto sí lo esté.
+    local = await getLocalAIStatus({ multimodal: true });
+  } else if (manual) {
     local = await getLocalAIStatus();
     state.localStatus = local;
     updateHeaderEngine();
@@ -397,33 +441,50 @@ async function resolveProvider({ manual }) {
   if (provider === 'local') {
     if (local === 'unavailable') {
       if (!manual) return null;
-      throw new AIError('La IA local no está disponible en este navegador. Cambia a Google Gemini en Ajustes.', 'LOCAL_UNAVAILABLE');
+      throw new AIError(
+        screen
+          ? 'La IA local no puede leer imágenes en este navegador. Cambia a Google Gemini en Ajustes.'
+          : 'La IA local no está disponible en este navegador. Cambia a Google Gemini en Ajustes.',
+        'LOCAL_UNAVAILABLE',
+      );
     }
     if (!manual && local !== 'available') return null;
     kind = 'local';
   } else if (provider === 'gemini') {
     if (!key) {
       if (!manual) return null;
-      throw new AIError('Añade tu clave de Gemini en Ajustes para usar este motor.', 'NO_KEY');
+      throw new AIError(
+        screen
+          ? 'Añade tu clave de Gemini en Ajustes para leer la pantalla.'
+          : 'Añade tu clave de Gemini en Ajustes para usar este motor.',
+        'NO_KEY',
+      );
     }
     kind = 'gemini';
   } else {
     if (local === 'available') kind = 'local';
     else if (key) kind = 'gemini';
     else if (manual && canPrepare) kind = 'local';
-    else return null;
+    else if (screen && manual) {
+      throw new AIError(
+        'Para leer la pantalla necesitas Google Gemini o la IA local con visión. Añade una clave gratuita en Ajustes.',
+        'SCREEN_NO_PROVIDER',
+      );
+    } else return null;
   }
 
   if (kind === 'local' && local !== 'available' && manual) {
     setStage('Preparando la IA local…', 0);
     await yieldToPaint();
     await prepareLocalAI({
+      multimodal: screen,
       onProgress: (progress) => {
-        if (progress >= 0.999) setStage('Preparando el análisis…', null);
+        if (progress >= 0.999) setStage(screen ? 'Preparando la lectura…' : 'Preparando el análisis…', null);
         else setStage(`Descargando el modelo local… ${Math.round(progress * 100)} %`, progress);
       },
     });
-    state.localStatus = 'available';
+    state.localStatus = await getLocalAIStatus();
+    if (state.localStatus !== 'available') state.localStatus = 'available';
     updateHeaderEngine();
     await yieldToPaint();
   }
@@ -502,7 +563,7 @@ function renderOnboarding() {
       tone: 'cloud',
       iconName: 'key',
       title: 'Conecta Google Gemini',
-      text: 'Añade tu clave gratuita de Google AI Studio. Pulso AI envía solo un resumen numérico del mercado, sin datos personales.',
+      text: 'Añade tu clave gratuita de Google AI Studio. Pulso AI envía solo el resumen numérico del mercado o la captura que decidas analizar; no guarda tus capturas.',
       actions: [
         actionButton('Abrir ajustes', 'key', () => openSettings({ focusGemini: true })),
         actionLink('Conseguir clave gratis ↗'),
@@ -595,6 +656,7 @@ function isCacheFresh(cache, providerKind, symbol, timeframe) {
 
 async function runAnalysis({ manual = true } = {}) {
   if (state.busy) return;
+  state.lastAction = 'market';
   const rawInput = els.assetInput.value.trim() || state.settings.symbol || 'BTC';
   let symbol;
   try {
@@ -604,8 +666,9 @@ async function runAnalysis({ manual = true } = {}) {
     return;
   }
 
-  setBusy(true);
+  setBusy(true, 'market');
   setMainPanel('loading');
+  els.loadingTitle.textContent = 'Analizando el mercado…';
   setStage('Preparando el análisis…', null);
 
   try {
@@ -669,6 +732,61 @@ async function runAnalysis({ manual = true } = {}) {
     }
   } catch (error) {
     console.error('[Pulso AI]', error);
+    showError(error);
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function runScreenAnalysis() {
+  if (state.busy) return;
+  state.lastAction = 'screen';
+  setBusy(true, 'screen');
+  setMainPanel('loading');
+  els.loadingTitle.textContent = 'Leyendo la pantalla…';
+  setStage('Capturando la pestaña visible…', null);
+  await yieldToPaint();
+
+  try {
+    const capture = await captureVisibleTab();
+
+    setStage('Preparando la imagen…', null);
+    await yieldToPaint();
+    const image = await optimizeScreenshot(capture.dataUrl);
+
+    const provider = await resolveProvider({ manual: true, mode: 'screen' });
+
+    let aiResult;
+    if (provider.kind === 'local') {
+      setStage('Consultando la IA local…', null);
+      await yieldToPaint();
+      aiResult = await analyzeScreenWithLocal(image, {
+        onProgress: (progress) => {
+          if (progress >= 0.999) setStage('Analizando con la IA local…', null);
+          else setStage(`Descargando el modelo local… ${Math.round(progress * 100)} %`, progress);
+        },
+      });
+    } else {
+      setStage('Consultando a Google Gemini…', null);
+      await yieldToPaint();
+      aiResult = await analyzeScreenWithGemini(image, provider.apiKey);
+    }
+
+    const result = {
+      mode: 'screen',
+      screenshot: image.dataUrl,
+      analysis: aiResult.analysis,
+      provider: {
+        kind: aiResult.provider.kind,
+        model: aiResult.provider.model || aiResult.modelName || '',
+      },
+      analyzedAt: Date.now(),
+    };
+    state.lastResult = result;
+    updateHeaderEngine();
+    showResult(result, { fromCache: false });
+  } catch (error) {
+    console.error('[Pulso AI] lectura de pantalla', error);
     showError(error);
   } finally {
     setBusy(false);
@@ -795,28 +913,71 @@ function setPlanValue(node, value) {
   node.title = text;
 }
 
+function showScreenCard(result) {
+  const analysis = result.analysis;
+  els.resScreenImg.src = result.screenshot;
+  els.resScreenImg.alt = analysis.isChart ? 'Captura del gráfico analizado' : 'Captura de pantalla analizada';
+  els.resScreenAsset.textContent = analysis.asset || 'Pantalla analizada';
+  els.resScreenTf.hidden = !analysis.screenTimeframe;
+  els.resScreenTf.textContent = analysis.screenTimeframe || '';
+  const hasPrice = typeof analysis.screenPrice === 'number' && analysis.screenPrice > 0;
+  els.resScreenPrice.hidden = !hasPrice;
+  els.resScreenPrice.textContent = hasPrice ? formatPriceLocal(analysis.screenPrice) : '';
+  els.resScreenDesc.textContent = analysis.description || '';
+  els.resScreenDesc.hidden = !analysis.description;
+}
+
 function showResult(result, { fromCache = false } = {}) {
   const analysis = result.analysis;
+  const isScreen = result.mode === 'screen';
+  const isChart = !isScreen || Boolean(analysis.isChart);
+
+  els.screenCard.hidden = !isScreen;
+  els.marketCard.hidden = isScreen;
+  els.techCard.hidden = isScreen;
+  els.resCacheNote.hidden = true;
+
+  if (isScreen) {
+    showScreenCard(result);
+    els.resScreenNote.hidden = isChart;
+    els.resScreenNote.textContent = isChart
+      ? ''
+      : 'No se detectó un gráfico de trading con datos suficientes. Abre un gráfico o una pantalla de trading y vuelve a pulsar «Leer pantalla».';
+  }
+
+  if (!isChart) {
+    els.signalCard.hidden = true;
+    els.planCard.hidden = true;
+    els.reasonsCard.hidden = true;
+    els.risksCard.hidden = true;
+    setMainPanel('result');
+    return;
+  }
+
+  els.signalCard.hidden = false;
+  els.planCard.hidden = false;
   const meta = SIGNAL_META[analysis.signal] || SIGNAL_META.ESPERAR;
 
-  els.resPair.textContent = result.pair;
-  els.resTimeframe.textContent = TIME_LABELS[result.timeframe] || result.timeframe;
-  els.resPrice.textContent = formatPriceLocal(result.price);
-  els.resQuote.textContent = result.quoteAsset;
+  if (!isScreen) {
+    els.resPair.textContent = result.pair;
+    els.resTimeframe.textContent = TIME_LABELS[result.timeframe] || result.timeframe;
+    els.resPrice.textContent = formatPriceLocal(result.price);
+    els.resQuote.textContent = result.quoteAsset;
 
-  const change = Number(result.change24hPct) || 0;
-  els.resChange.textContent = formatPercent(change);
-  els.resChange.className = `change-pill ${change > 0 ? 'is-up' : change < 0 ? 'is-down' : 'is-flat'}`;
+    const change = Number(result.change24hPct) || 0;
+    els.resChange.textContent = formatPercent(change);
+    els.resChange.className = `change-pill ${change > 0 ? 'is-up' : change < 0 ? 'is-down' : 'is-flat'}`;
 
-  const spark = (result.sparkline || []).filter((value) => typeof value === 'number' && Number.isFinite(value));
-  const sparkUp = spark.length > 1 ? spark[spark.length - 1] >= spark[0] : change >= 0;
-  renderSparkline(spark, sparkUp);
+    const spark = (result.sparkline || []).filter((value) => typeof value === 'number' && Number.isFinite(value));
+    const sparkUp = spark.length > 1 ? spark[spark.length - 1] >= spark[0] : change >= 0;
+    renderSparkline(spark, sparkUp);
 
-  const closedCount = result.closedCandles ?? result.indicators?.closedCandles;
-  els.resCandleInfo.textContent = closedCount
-    ? `${closedCount} velas cerradas`
-    : 'Velas cerradas';
-  els.resDataTime.textContent = `Datos: ${formatDate(result.fetchedAt || result.analyzedAt)}`;
+    const closedCount = result.closedCandles ?? result.indicators?.closedCandles;
+    els.resCandleInfo.textContent = closedCount
+      ? `${closedCount} velas cerradas`
+      : 'Velas cerradas';
+    els.resDataTime.textContent = `Datos: ${formatDate(result.fetchedAt || result.analyzedAt)}`;
+  }
 
   els.signalCard.className = `card signal-card ${meta.cls}`;
   els.resSignal.textContent = meta.label;
@@ -826,12 +987,15 @@ function showResult(result, { fromCache = false } = {}) {
   els.resConfidenceRing.style.strokeDashoffset = String(RING_CIRCUMFERENCE * (1 - analysis.confidence / 100));
   els.confidenceRingWrap.setAttribute('aria-label', `Confianza ${analysis.confidence} %`);
   els.resSummary.textContent = analysis.summary;
-  els.resProvider.textContent = providerDisplay(result.provider);
+  els.resProvider.textContent = providerDisplay(result.provider, isScreen);
   els.resHorizon.textContent = `Horizonte: ${analysis.horizon}`;
 
   const plan = analysis.plan;
   const hasPlan = Boolean(plan)
     && [plan.entry, plan.target, plan.stopLoss].every((value) => typeof value === 'number' && Number.isFinite(value));
+  const planPrice = isScreen
+    ? (typeof analysis.screenPrice === 'number' && analysis.screenPrice > 0 ? analysis.screenPrice : plan?.entry)
+    : result.price;
 
   els.planGrid.hidden = !hasPlan;
   els.planEmpty.hidden = hasPlan;
@@ -842,9 +1006,9 @@ function showResult(result, { fromCache = false } = {}) {
     setPlanValue(els.resEntry, plan.entry);
     setPlanValue(els.resTarget, plan.target);
     setPlanValue(els.resStop, plan.stopLoss);
-    els.resEntryDist.textContent = distancePercent(plan.entry, result.price);
-    els.resTargetDist.textContent = distancePercent(plan.target, result.price);
-    els.resStopDist.textContent = distancePercent(plan.stopLoss, result.price);
+    els.resEntryDist.textContent = distancePercent(plan.entry, planPrice);
+    els.resTargetDist.textContent = distancePercent(plan.target, planPrice);
+    els.resStopDist.textContent = distancePercent(plan.stopLoss, planPrice);
     els.resRr.textContent = `R:B 1:${formatRatio(plan.riskReward)}`;
     els.planNote.hidden = false;
     els.planNote.textContent = analysis.signal === 'VENDER'
@@ -864,10 +1028,10 @@ function showResult(result, { fromCache = false } = {}) {
   els.resRisks.replaceChildren(...risks.map((risk) => createEl('li', '', risk)));
   els.risksCard.hidden = risks.length === 0;
 
-  renderTech(result.indicators, closedCount);
+  if (!isScreen) renderTech(result.indicators, result.closedCandles ?? result.indicators?.closedCandles);
 
-  els.resCacheNote.hidden = !fromCache;
-  els.resCacheNote.textContent = fromCache
+  els.resCacheNote.hidden = !fromCache || isScreen;
+  els.resCacheNote.textContent = fromCache && !isScreen
     ? `Resultado guardado ${relativeAge(result.analyzedAt)}. Pulsa «Analizar con IA» para actualizarlo.`
     : '';
 
@@ -1202,7 +1366,11 @@ function bindEvents() {
     }
   });
 
-  els.errorRetry.addEventListener('click', () => runAnalysis({ manual: true }));
+  els.screenBtn.addEventListener('click', () => runScreenAnalysis());
+  els.errorRetry.addEventListener('click', () => {
+    if (state.lastAction === 'screen') runScreenAnalysis();
+    else runAnalysis({ manual: true });
+  });
   els.errorSettings.addEventListener('click', () => openSettings());
 }
 

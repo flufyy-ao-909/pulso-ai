@@ -74,14 +74,23 @@
         </div>
       </div>
 
-      <button class="primary-btn" id="analyze-btn" type="submit">
-        <span class="btn-spinner" id="analyze-spinner" hidden aria-hidden="true"></span>
-        <svg class="btn-icon" id="analyze-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M12 3.5 13.9 9l5.6 2-5.6 2-1.9 5.5L10.1 13 4.5 11l5.6-2L12 3.5Z"/><path d="M19 3v3M17.5 4.5h3"/>
-        </svg>
-        <span id="analyze-btn-label">Analizar con IA</span>
-      </button>
-      <p class="hint" id="asset-hint">Pares de Binance. Si escribes solo la moneda, se usa USDT.</p>
+      <div class="action-row">
+        <button class="primary-btn" id="analyze-btn" type="submit">
+          <span class="btn-spinner" id="analyze-spinner" hidden aria-hidden="true"></span>
+          <svg class="btn-icon" id="analyze-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3.5 13.9 9l5.6 2-5.6 2-1.9 5.5L10.1 13 4.5 11l5.6-2L12 3.5Z"/><path d="M19 3v3M17.5 4.5h3"/>
+          </svg>
+          <span id="analyze-btn-label">Analizar con IA</span>
+        </button>
+        <button class="secondary-btn screen-btn" id="screen-btn" type="button" title="Analiza el gráfico visible en la pestaña actual">
+          <span class="btn-spinner" id="screen-spinner" hidden aria-hidden="true"></span>
+          <svg class="btn-icon" id="screen-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><rect x="8" y="8" width="8" height="8" rx="1.5"/>
+          </svg>
+          <span id="screen-btn-label">Leer pantalla</span>
+        </button>
+      </div>
+      <p class="hint" id="asset-hint">Pares de Binance. «Leer pantalla» analiza el gráfico de la pestaña actual.</p>
     </form>
 
     <section id="onboarding" class="card onboarding" hidden aria-live="polite"></section>
@@ -90,7 +99,7 @@
       <div class="loading-top">
         <div class="loading-orbit" aria-hidden="true"><span></span></div>
         <div class="loading-copy">
-          <strong>Analizando el mercado…</strong>
+          <strong id="loading-title">Analizando el mercado…</strong>
           <span id="loading-stage">Obteniendo datos de Binance…</span>
         </div>
       </div>
@@ -113,7 +122,25 @@
     </section>
 
     <section id="result" hidden aria-live="polite">
-      <article class="card market-card">
+      <article class="card screen-card" id="screen-card" hidden>
+        <div class="screen-shot-wrap">
+          <img id="res-screen-img" alt="Captura de pantalla analizada">
+          <span class="screen-badge">Captura analizada</span>
+        </div>
+        <div class="screen-body">
+          <div class="screen-title-row">
+            <div class="screen-title-left">
+              <h2 id="res-screen-asset">Pantalla analizada</h2>
+              <span class="tag" id="res-screen-tf" hidden></span>
+            </div>
+            <span class="screen-price" id="res-screen-price" hidden></span>
+          </div>
+          <p class="screen-desc" id="res-screen-desc"></p>
+          <p class="screen-note" id="res-screen-note" hidden></p>
+        </div>
+      </article>
+
+      <article class="card market-card" id="market-card">
         <div class="market-head">
           <div>
             <div class="pair-line"><h2 id="res-pair">BTC/USDT</h2><span class="tag" id="res-timeframe">1 hora</span></div>
@@ -177,7 +204,7 @@
         <ul class="risk-list" id="res-risks"></ul>
       </article>
 
-      <article class="card tech-card">
+      <article class="card tech-card" id="tech-card">
         <div class="section-head"><h3>Contexto técnico</h3><span class="tiny-note" id="res-tech-note">Calculado con velas cerradas</span></div>
         <div class="tech-grid" id="res-tech"></div>
       </article>
@@ -283,9 +310,9 @@
 
     <div class="privacy-note">
       <strong>Privacidad y datos</strong>
-      <p>Los precios vienen de la API pública de Binance. Tu clave de Gemini se guarda en el almacenamiento local de la extensión y solo se envía a Google. Con la IA local, el análisis no sale de tu equipo.</p>
+      <p>Los precios vienen de la API pública de Binance. Tu clave de Gemini se guarda en el almacenamiento local de la extensión y solo se envía a Google. Con la IA local, el análisis no sale de tu equipo. Al leer la pantalla, la captura solo se envía a Google si usas Gemini; nunca se guarda en la caché.</p>
     </div>
-    <p class="version-line">Pulso AI 1.0.0</p>
+    <p class="version-line">Pulso AI 1.1.0</p>
   </section>
 </div>
 <script type="module" src="popup.js"></script>
