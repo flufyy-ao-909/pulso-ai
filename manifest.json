@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "Pulso AI — Señales de trading",
   "short_name": "Pulso AI",
-  "version": "1.3.0",
-  "description": "Analiza criptomonedas con IA, lee la pantalla, estima cuándo comprar, vender o esperar y mide su porcentaje de acierto. Motores: IA local, Gemini, Groq y OpenRouter.",
+  "version": "1.4.0",
+  "description": "Analiza criptomonedas con IA y contexto de tendencia mayor, lee la pantalla y mide su porcentaje de acierto por motor. Motores: IA local, Gemini, Groq y OpenRouter.",
   "permissions": ["storage", "activeTab"],
   "host_permissions": [
     "https://data-api.binance.vision/*",

@@ -278,6 +278,14 @@
       <p class="accuracy-note" id="signals-note">Cada señal COMPRAR o VENDER de «Analizar con IA» se guarda con su precio de entrada y se compara con el cierre cuando vence su horizonte. Las de «Leer pantalla» no se registran porque el precio leído en la imagen no es verificable.</p>
       <p class="accuracy-fine">Se necesitan al menos 10 señales cerradas para dar la cifra como orientativa. El registro se guarda solo en este navegador.</p>
     </div>
+
+    <div class="card accuracy-card" id="engines-card">
+      <div class="section-head">
+        <h3>Efectividad por motor</h3>
+      </div>
+      <ul class="engine-stats" id="engine-stats"></ul>
+      <p class="accuracy-note">Porcentaje de acierto de las señales cerradas de cada motor y modelo. Con menos de 5 señales cerradas por motor, la cifra es solo orientativa.</p>
+    </div>
   </section>
 
   <section id="view-settings" hidden>
@@ -325,7 +333,7 @@
           <span class="radio-ui" aria-hidden="true"></span>
           <span class="provider-copy">
             <strong>Groq</strong>
-            <small>Gratis. Texto y visión rápida con Qwen 3.8.</small>
+            <small>Gratis. Texto con GPT-OSS 120B y visión con Qwen 3.8.</small>
           </span>
         </label>
         <label class="provider-option">
@@ -402,7 +410,7 @@
         <input id="groq-key" type="password" placeholder="gsk_…" autocomplete="off" spellcheck="false" aria-describedby="groq-help">
         <button class="text-btn" id="toggle-groq-key" type="button" aria-label="Mostrar clave">Mostrar</button>
       </div>
-      <p class="panel-note" id="groq-help">Usa Qwen 3.8 con visión para texto y pantalla. Se guarda solo en este navegador y se envía solo a Groq. El plan gratuito tiene límites diarios.</p>
+      <p class="panel-note" id="groq-help">Usa GPT-OSS 120B para texto y Qwen 3.8 con visión para pantalla. Se guarda solo en este navegador y se envía solo a Groq. El plan gratuito tiene límites diarios.</p>
       <div class="inline-actions">
         <button class="primary-btn small" id="save-groq" type="button">Guardar y probar</button>
         <a class="link-btn" href="https://console.groq.com/keys" target="_blank" rel="noopener noreferrer">Conseguir clave gratis ↗</a>
@@ -440,7 +448,7 @@
       <strong>Privacidad y datos</strong>
       <p>Los precios vienen de la API pública de Binance. Tus claves de Gemini, Groq y OpenRouter se guardan en el almacenamiento local de la extensión y solo se envían a su proveedor. Con la IA local, el análisis no sale de tu equipo. Al analizar o leer la pantalla, los datos solo se envían al proveedor del motor elegido; las capturas nunca se guardan en la caché. El registro de señales para medir aciertos se guarda solo en este navegador.</p>
     </div>
-    <p class="version-line">Pulso AI 1.3.0</p>
+    <p class="version-line">Pulso AI 1.4.0</p>
   </section>
 </div>
 <script type="module" src="popup.js"></script>

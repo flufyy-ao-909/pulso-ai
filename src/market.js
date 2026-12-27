@@ -1,6 +1,7 @@
-import { analyzeIndicators, roundTo } from './indicators.js';
+import { analyzeIndicators, roundTo, technicalVote } from './indicators.js';
 
 export const TIMEFRAMES = ['15m', '1h', '4h', '1d'];
+export const HIGHER_TIMEFRAMES = { '15m': '1h', '1h': '4h', '4h': '1d', '1d': null };
 export const TIME_LABELS = {
   '15m': '15 min',
   '1h': '1 hora',
@@ -195,6 +196,33 @@ export async function fetchKlines(inputSymbol, timeframe = '1h', options = {}) {
   throw new MarketError('No se pudieron obtener las velas de Binance. Revisa tu conexión e inténtalo de nuevo.', 'NETWORK');
 }
 
+/**
+ * Contexto de tendencia de una temporalidad mayor. Si el análisis ya es diario,
+ * devuelve null. Un fallo aquí no debe impedir el análisis principal.
+ */
+export async function fetchHigherTimeframeContext(inputSymbol, timeframe = '1h', options = {}) {
+  const higherTimeframe = HIGHER_TIMEFRAMES[timeframe];
+  if (!higherTimeframe) return null;
+  const fetchImpl = options.fetchImpl || fetch;
+  const bases = options.bases || BINANCE_BASES;
+  const timeoutMs = options.timeoutMs || 10000;
+  const data = await fetchKlines(inputSymbol, higherTimeframe, { fetchImpl, bases, timeoutMs, limit: 300 });
+  const closed = data.candles.slice(0, -1);
+  if (closed.length < 60) return null;
+  const last = closed[closed.length - 1];
+  const ind = analyzeIndicators(closed, last.close);
+  const r2 = (value) => (typeof value === 'number' && Number.isFinite(value) ? roundTo(value, 2) : null);
+  const r1 = (value) => (typeof value === 'number' && Number.isFinite(value) ? roundTo(value, 1) : null);
+  return {
+    intervalo: higherTimeframe,
+    tendencia_ema: ind.trend,
+    precio_vs_ema200_pct: ind.ema200 ? r2(((last.close - ind.ema200) / ind.ema200) * 100) : null,
+    rsi14: r1(ind.rsi14),
+    adx14: r1(ind.adx14),
+    cambio_30_velas_pct: r2(ind.change30Pct),
+  };
+}
+
 export async function fetchMarketData(inputSymbol, timeframe = '1h', options = {}) {
   const symbol = normalizeSymbol(inputSymbol);
   if (!TIMEFRAMES.includes(timeframe)) {
@@ -273,7 +301,7 @@ export async function fetchMarketData(inputSymbol, timeframe = '1h', options = {
 /**
  * Snapshot compacto que se envía a la IA. Sin datos personales.
  */
-export function buildMarketSnapshot(market) {
+export function buildMarketSnapshot(market, { higherContext = null } = {}) {
   const ind = market.indicators;
   const price = market.price;
   const rp = (value) => (typeof value === 'number' && Number.isFinite(value) ? roundPrice(value, price) : null);
@@ -288,6 +316,15 @@ export function buildMarketSnapshot(market) {
     velas_cerradas: ind.closedCandles,
     maximo_24h: rp(market.high24h),
     minimo_24h: rp(market.low24h),
+    voto_tecnico: technicalVote({
+      price,
+      ema20: ind.ema20,
+      ema50: ind.ema50,
+      ema200: ind.ema200,
+      rsi: ind.rsi14,
+      adx: ind.adx14,
+    }),
+    contexto_tendencia_mayor: higherContext || null,
     indicadores: {
       rsi14: r1(ind.rsi14),
       macd: {

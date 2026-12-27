@@ -2,9 +2,11 @@
  * Medición de aciertos: backtest histórico sobre velas de Binance y
  * registro de las señales reales de la IA comparadas con el precio posterior.
  */
-import { emaSeries, macdSeries, rsiSeries, trendFromEma } from './indicators.js';
+import { emaSeries, rsiSeries, adx as adxCalc, technicalVote } from './indicators.js';
 import { TIMEFRAMES, MarketError, fetchKlines } from './market.js';
 import { readSignals, writeSignals } from './storage.js';
+
+export { technicalVote } from './indicators.js';
 
 export const EVAL_HORIZONS = {
   '15m': { candles: 16, label: '4 horas' },
@@ -20,11 +22,17 @@ export const TIMEFRAME_MS = {
   '1d': 24 * 60 * 60 * 1000,
 };
 
-export const BACKTEST_RULE_TEXT = 'Regla técnica: tendencia EMA 20/50/200, MACD y RSI. Compra si al menos 2 de 3 son alcistas; vende si al menos 2 de 3 son bajistas. Acierto = el cierre N velas después se movió en la dirección de la señal. Sin comisiones ni deslizamiento.';
+export const BACKTEST_RULE_TEXT = 'Regla técnica: tendencia alcista o bajista según EMA 20/50/200 y precio, ADX(14) ≥ 25 y RSI(14) fuera de extremos (compra con RSI < 70; venta con RSI > 30). Acierto = el cierre N velas después se movió en la dirección de la señal. Sin comisiones ni deslizamiento.';
 
 const MIN_BACKTEST_CANDLES = 230;
 const BACKTEST_START_INDEX = 200;
+const ADX_WINDOW = 240;
 const MAX_SIGNALS = 200;
+
+function adxAt(candles, index, period = 14) {
+  const from = Math.max(0, index - ADX_WINDOW + 1);
+  return adxCalc(candles.slice(from, index + 1), period);
+}
 
 function round1(value) {
   return Math.round(value * 10) / 10;
@@ -32,31 +40,6 @@ function round1(value) {
 
 function rateOf(wins, total) {
   return total > 0 ? round1((wins / total) * 100) : null;
-}
-
-/**
- * Voto técnico determinista en un punto del histórico.
- * Devuelve COMPRAR, VENDER o ESPERAR.
- */
-export function technicalVote({ price, ema20, ema50, ema200, macdHistogram, rsi }) {
-  let score = 0;
-  const trend = trendFromEma(price, ema20, ema50, ema200).label;
-  if (trend === 'Alcista') score += 1;
-  else if (trend === 'Bajista') score -= 1;
-
-  if (typeof macdHistogram === 'number' && Number.isFinite(macdHistogram)) {
-    if (macdHistogram > 0) score += 1;
-    else if (macdHistogram < 0) score -= 1;
-  }
-
-  if (typeof rsi === 'number' && Number.isFinite(rsi)) {
-    if (rsi >= 55) score += 1;
-    else if (rsi <= 45) score -= 1;
-  }
-
-  if (score >= 2) return 'COMPRAR';
-  if (score <= -2) return 'VENDER';
-  return 'ESPERAR';
 }
 
 /**
@@ -92,7 +75,6 @@ export function evaluateBacktest(candles, { timeframe = '1h', horizonCandles } =
   const ema50 = emaSeries(closes, 50);
   const ema200 = emaSeries(closes, 200);
   const rsi = rsiSeries(closes, 14);
-  const { histogram } = macdSeries(closes);
 
   let wins = 0;
   let losses = 0;
@@ -115,8 +97,8 @@ export function evaluateBacktest(candles, { timeframe = '1h', horizonCandles } =
       ema20: ema20[i],
       ema50: ema50[i],
       ema200: ema200[i],
-      macdHistogram: histogram[i],
       rsi: rsi[i],
+      adx: adxAt(list, i),
     });
     if (signal === 'ESPERAR') {
       neutralSignals += 1;
@@ -329,6 +311,20 @@ export function summarizeSignalLog(records) {
     const signalWins = items.filter((item) => item.status === 'acierto').length;
     return { resolved: items.length, wins: signalWins, rate: rateOf(signalWins, items.length) };
   };
+  const providerMap = new Map();
+  for (const item of resolved) {
+    const kind = item.provider?.kind || 'desconocido';
+    const model = item.provider?.model || '';
+    const key = `${kind}|${model}`;
+    const entry = providerMap.get(key) || { kind, model, resolved: 0, wins: 0, losses: 0 };
+    entry.resolved += 1;
+    if (item.status === 'acierto') entry.wins += 1;
+    else entry.losses += 1;
+    providerMap.set(key, entry);
+  }
+  const byProvider = [...providerMap.values()]
+    .map((entry) => ({ ...entry, rate: rateOf(entry.wins, entry.resolved) }))
+    .sort((a, b) => (b.rate ?? 0) - (a.rate ?? 0) || b.resolved - a.resolved || a.kind.localeCompare(b.kind));
 
   return {
     total: list.length,
@@ -340,6 +336,7 @@ export function summarizeSignalLog(records) {
     rate: rateOf(wins, resolved.length),
     buy: bySignal('COMPRAR'),
     sell: bySignal('VENDER'),
+    byProvider,
     recent: list.slice(0, 6),
   };
 }

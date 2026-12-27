@@ -13,14 +13,16 @@ export const SYSTEM_PROMPT = `Eres el motor de análisis técnico de Pulso AI. A
 {"senal":"COMPRAR|VENDER|ESPERAR","confianza":0,"resumen":"","motivos":[""],"plan":{"entrada":0,"objetivo":0,"stop_loss":0},"horizonte":"","riesgos":[""]}
 Reglas:
 1. "senal" debe ser exactamente COMPRAR, VENDER o ESPERAR. COMPRAR = sesgo alcista; VENDER = sesgo bajista; ESPERAR = señales mixtas o poco claras.
-2. "confianza" es un entero de 1 a 99 y debe estar calibrada. No uses 100. Con señales mixtas usa 60 o menos.
+2. "confianza" es un entero de 1 a 99 y debe estar calibrada. No uses 100. Con señales mixtas usa 60 o menos. Si tu señal contradice "voto_tecnico", no pases de 60.
 3. "resumen": 1 o 2 frases claras en español que expliquen la decisión sin prometer ganancias.
 4. "motivos": 3 o 4 razones breves y concretas que citen cifras del snapshot (RSI, MACD, EMAs, ADX, volumen, soporte o resistencia).
-5. "plan": niveles numéricos en el precio del par. Si la señal es COMPRAR: stop_loss < entrada < objetivo. Si es VENDER: stop_loss > entrada > objetivo. Si es ESPERAR: entrada, objetivo y stop_loss deben ser 0. La entrada debe estar cerca del precio actual; el stop y el objetivo deben ser coherentes con el ATR y el soporte o resistencia. Busca una relación riesgo/beneficio de al menos 1,5 cuando sea razonable.
+5. "plan": niveles numéricos en el precio del par. Si la señal es COMPRAR: stop_loss < entrada < objetivo. Si es VENDER: stop_loss > entrada > objetivo. Si es ESPERAR: entrada, objetivo y stop_loss deben ser 0. La entrada debe estar cerca del precio actual; el stop y el objetivo deben ser coherentes con el ATR y el soporte o resistencia. Busca una relación riesgo/beneficio de al menos 1,5. Si no puedes cumplirla con niveles coherentes, usa ESPERAR o deja el plan en ceros.
 6. "horizonte": duración probable de la idea según el intervalo (por ejemplo "1 a 3 días").
 7. "riesgos": 1 o 2 riesgos concretos que puedan invalidar la idea.
 8. Usa solo el snapshot entregado. No inventes noticias ni datos fundamentales. No des asesoría financiera personalizada ni garantices resultados.
-9. Todos los textos en español. No agregues claves adicionales.`;
+10. El snapshot incluye "voto_tecnico", calculado con la regla técnica de referencia (tendencia EMA 20/50/200, ADX(14) ≥ 25 y RSI(14) fuera de extremos). Úsalo como una opinión más. Si propones COMPRAR o VENDER contra ese voto, explica la contradicción en "motivos" y no superes 60 de confianza. Si el voto es ESPERAR porque el ADX es bajo (mercado lateral), prefiere ESPERAR salvo que otras cifras del snapshot justifiquen claramente lo contrario.
+11. Si el snapshot incluye "contexto_tendencia_mayor", compáralo con la temporalidad analizada. Una señal contra la tendencia mayor debe tener confianza de 60 o menos y explicar por qué puede revertir. Si ambas tendencias coinciden y el ADX acompaña, puedes subir la confianza.
+12. Todos los textos en español. No agregues claves adicionales.`;
 
 export const SIGNAL_JSON_SCHEMA = {
   type: 'object',
@@ -57,10 +59,11 @@ Reglas:
 4. "temporalidad": intervalo visible (por ejemplo "15m", "1h", "4h", "1D"). Usa "" si no aparece.
 5. "descripcion": 1 o 2 frases sobre qué muestra la pantalla y qué datos clave se leen. No inventes texto que no sea legible.
 6. Si "tipo" es "otro" o no hay datos suficientes: "senal" debe ser "NO_APLICA", "confianza" 0, plan con ceros, "horizonte" "", "riesgos" [] y explica en "resumen" por qué no se puede emitir una señal.
-7. Si hay un gráfico analizable: "senal" COMPRAR (sesgo alcista), VENDER (sesgo bajista) o ESPERAR (señales mixtas o poco claras). "confianza" es un entero de 1 a 99 y debe estar calibrada; con señales mixtas usa 60 o menos. "resumen": 1 o 2 frases claras. "motivos": 3 o 4 razones concretas basadas SOLO en lo visible (tendencia, patrones, indicadores, niveles, volumen). "plan": niveles numéricos en el precio del activo. Si es COMPRAR: stop_loss < entrada < objetivo. Si es VENDER: stop_loss > entrada > objetivo. Si es ESPERAR: los tres valores 0. "horizonte": duración probable según la temporalidad visible. "riesgos": 1 o 2 riesgos concretos.
+7. Si hay un gráfico analizable: "senal" COMPRAR (sesgo alcista), VENDER (sesgo bajista) o ESPERAR (señales mixtas o poco claras). "confianza" es un entero de 1 a 99 y debe estar calibrada; con señales mixtas usa 60 o menos. "resumen": 1 o 2 frases claras. "motivos": 3 o 4 razones concretas basadas SOLO en lo visible (tendencia, patrones, indicadores, niveles, volumen). "plan": niveles numéricos en el precio del activo. Si es COMPRAR: stop_loss < entrada < objetivo. Si es VENDER: stop_loss > entrada > objetivo. Si es ESPERAR: los tres valores 0. Busca una relación riesgo/beneficio de al menos 1,5 y niveles coherentes con lo visible. "horizonte": duración probable según la temporalidad visible. "riesgos": 1 o 2 riesgos concretos.
 8. No inventes indicadores, precios, noticias ni datos que no se vean en la imagen. Si la imagen es confusa o no es de trading, no fuerces una señal.
-9. La captura puede contener datos personales. No los repitas ni los describas si no son necesarios para el análisis. Céntrate en el gráfico.
-10. Todos los textos en español. No agregues claves adicionales.`;
+9. Si el gráfico es lateral, ruidoso o la tendencia no es clara, prefiere ESPERAR con confianza de 60 o menos. No fuerces una señal.
+10. La captura puede contener datos personales. No los repitas ni los describas si no son necesarios para el análisis. Céntrate en el gráfico.
+11. Todos los textos en español. No agregues claves adicionales.`;
 
 export const SCREEN_JSON_SCHEMA = {
   type: 'object',
@@ -103,7 +106,9 @@ export class AIError extends Error {
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 const GROQ_BASE = 'https://api.groq.com/openai/v1';
 const OPENROUTER_BASE = 'https://openrouter.ai/api/v1';
-export const GROQ_MODEL = 'qwen/qwen3.8-27b';
+export const GROQ_TEXT_MODEL = 'openai/gpt-oss-120b';
+export const GROQ_VISION_MODEL = 'qwen/qwen3.8-27b';
+export const GROQ_MODEL = GROQ_VISION_MODEL;
 export const OPENROUTER_FALLBACK_MODELS = [
   'nvidia/nemotron-3.5-super-vl:free',
   'google/gemma-4-31b-it:free',
@@ -128,7 +133,7 @@ const LOCAL_IMAGE_OPTIONS = {
 };
 
 export function buildSignalPrompt(snapshot) {
-  return `Analiza este snapshot de mercado y genera la señal. Responde solo con el JSON indicado.\n${JSON.stringify(snapshot)}`;
+  return `Analiza este snapshot de mercado y genera la señal. Contrasta tu lectura con voto_tecnico y, si existe, con contexto_tendencia_mayor. Responde solo con el JSON indicado.\n${JSON.stringify(snapshot)}`;
 }
 
 export function buildScreenPrompt() {
@@ -232,7 +237,7 @@ export function normalizeAnalysis(raw, timeframe = '1h') {
         const risk = Math.abs(entry - stopLoss);
         const reward = Math.abs(target - entry);
         const riskReward = risk > 0 ? reward / risk : null;
-        if (riskReward !== null && riskReward >= 0.2 && riskReward <= 50) {
+        if (riskReward !== null && riskReward >= 1 && riskReward <= 20) {
           plan = {
             entry,
             target,
@@ -684,7 +689,7 @@ async function callGeminiGenerate({ apiKey, model, snapshot, fetchImpl }) {
     systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
     contents: [{ role: 'user', parts: [{ text: buildSignalPrompt(snapshot) }] }],
     generationConfig: {
-      temperature: 0.25,
+      temperature: 0.2,
       responseMimeType: 'application/json',
       maxOutputTokens: 8192,
     },
@@ -752,7 +757,7 @@ async function callGeminiScreenGenerate({ apiKey, model, image, fetchImpl }) {
       ],
     }],
     generationConfig: {
-      temperature: 0.2,
+      temperature: 0.1,
       responseMimeType: 'application/json',
       maxOutputTokens: 8192,
     },
@@ -967,9 +972,9 @@ async function callCloudAnalysis({
   const body = {
     model,
     messages,
-    temperature: isScreen ? 0.2 : 0.25,
+    temperature: isScreen ? 0.1 : 0.2,
     ...(kind === 'groq'
-      ? { max_completion_tokens: 4096, response_format: { type: 'json_object' } }
+      ? { max_completion_tokens: 4096, response_format: { type: 'json_object' }, reasoning_format: 'hidden' }
       : { max_tokens: 4096 }),
   };
 
@@ -1014,43 +1019,55 @@ export async function listGroqModels(apiKey, { fetchImpl = fetch } = {}) {
 }
 
 export async function testGroqConnection(apiKey, { fetchImpl = fetch } = {}) {
-  await listGroqModels(apiKey, { fetchImpl });
-  return { ok: true, model: GROQ_MODEL };
+  const models = await listGroqModels(apiKey, { fetchImpl });
+  const ids = models.map((item) => item?.id).filter(Boolean);
+  const model = ids.includes(GROQ_TEXT_MODEL)
+    ? GROQ_TEXT_MODEL
+    : ids.includes(GROQ_VISION_MODEL) ? GROQ_VISION_MODEL : GROQ_TEXT_MODEL;
+  return { ok: true, model };
 }
 
 export async function analyzeWithGroq(snapshot, apiKey, {
   timeframe = snapshot?.intervalo || '1h',
-  model = GROQ_MODEL,
+  model,
   fetchImpl = fetch,
 } = {}) {
   const key = String(apiKey ?? '').trim();
   if (!key) throw new AIError('Añade tu clave de Groq en Ajustes para usar este motor.', 'NO_KEY');
-  const chosen = String(model || GROQ_MODEL).trim() || GROQ_MODEL;
-  try {
-    const analysis = await callCloudAnalysis({
-      kind: 'groq',
-      providerName: 'Groq',
-      baseUrl: GROQ_BASE,
-      model: chosen,
-      apiKey: key,
-      snapshot,
-      timeframe,
-      fetchImpl,
-    });
-    return { analysis, modelName: chosen, provider: { kind: 'groq', model: chosen } };
-  } catch (error) {
-    if (error instanceof AIError) throw error;
-    throw new AIError('Groq no pudo completar el análisis. Intenta de nuevo.', 'CLOUD_HTTP');
+  const preferred = typeof model === 'string' && model.trim() ? model.trim() : null;
+  const candidates = [...new Set([preferred, GROQ_TEXT_MODEL, GROQ_VISION_MODEL].filter(Boolean))];
+  let lastError = null;
+
+  for (const candidate of candidates) {
+    try {
+      const analysis = await callCloudAnalysis({
+        kind: 'groq',
+        providerName: 'Groq',
+        baseUrl: GROQ_BASE,
+        model: candidate,
+        apiKey: key,
+        snapshot,
+        timeframe,
+        fetchImpl,
+      });
+      return { analysis, modelName: candidate, provider: { kind: 'groq', model: candidate } };
+    } catch (error) {
+      lastError = error;
+      if (error instanceof AIError && error.modelNotFound) continue;
+      throw error instanceof AIError ? error : new AIError('Groq no pudo completar el análisis. Intenta de nuevo.', 'CLOUD_HTTP');
+    }
   }
+
+  throw lastError || new AIError('Ningún modelo de Groq respondió. Intenta de nuevo más tarde.', 'NO_MODEL');
 }
 
-export async function analyzeScreenWithGroq(image, apiKey, { model = GROQ_MODEL, fetchImpl = fetch } = {}) {
+export async function analyzeScreenWithGroq(image, apiKey, { model = GROQ_VISION_MODEL, fetchImpl = fetch } = {}) {
   const key = String(apiKey ?? '').trim();
   if (!key) throw new AIError('Añade tu clave de Groq en Ajustes para leer la pantalla.', 'NO_KEY');
   if (!image || typeof image.base64 !== 'string' || !image.base64 || !image.mimeType) {
     throw new AIError('No se pudo preparar la captura de pantalla.', 'SCREEN_IMAGE');
   }
-  const chosen = String(model || GROQ_MODEL).trim() || GROQ_MODEL;
+  const chosen = String(model || GROQ_VISION_MODEL).trim() || GROQ_VISION_MODEL;
   try {
     const analysis = await callCloudAnalysis({
       kind: 'groq',

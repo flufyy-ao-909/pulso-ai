@@ -188,6 +188,19 @@ export function trendFromEma(price, ema20, ema50, ema200) {
   return { label: 'Mixta', tone: 'neutral' };
 }
 
+/**
+ * Voto técnico determinista: sigue la tendencia EMA y exige fuerza (ADX) y
+ * RSI fuera de extremos. Devuelve COMPRAR, VENDER o ESPERAR.
+ */
+export function technicalVote({ price, ema20, ema50, ema200, rsi, adx } = {}) {
+  const trend = trendFromEma(price, ema20, ema50, ema200).label;
+  if (trend !== 'Alcista' && trend !== 'Bajista') return 'ESPERAR';
+  if (typeof adx !== 'number' || !Number.isFinite(adx) || adx < 25) return 'ESPERAR';
+  if (typeof rsi !== 'number' || !Number.isFinite(rsi)) return 'ESPERAR';
+  if (trend === 'Alcista') return rsi < 70 ? 'COMPRAR' : 'ESPERAR';
+  return rsi > 30 ? 'VENDER' : 'ESPERAR';
+}
+
 function changePct(values, lookback) {
   if (values.length <= lookback) return null;
   const from = values[values.length - 1 - lookback];

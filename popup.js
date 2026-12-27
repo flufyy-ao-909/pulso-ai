@@ -5,11 +5,12 @@ import {
   detectQuote,
   pairParts,
   fetchMarketData,
+  fetchHigherTimeframeContext,
   buildMarketSnapshot,
   priceDecimals,
   MarketError,
 } from './src/market.js';
-import { summarizeIndicators } from './src/indicators.js';
+import { summarizeIndicators, technicalVote } from './src/indicators.js';
 import {
   getLocalAIStatus,
   prepareLocalAI,
@@ -165,6 +166,7 @@ const els = {
   signalsLosses: $('signals-losses'),
   signalsPending: $('signals-pending'),
   signalsList: $('signals-list'),
+  engineStats: $('engine-stats'),
 };
 
 const state = {
@@ -214,6 +216,11 @@ const CLOUD_PROVIDERS = {
 };
 const PROVIDER_NAMES = { gemini: 'Google Gemini', groq: 'Groq', openrouter: 'OpenRouter' };
 const ALL_PROVIDERS = ['auto', 'local', 'gemini', 'groq', 'openrouter'];
+
+function providerLabel(kind) {
+  if (kind === 'local') return 'IA local';
+  return PROVIDER_NAMES[kind] || 'IA';
+}
 
 function cloudKey(kind) {
   const info = CLOUD_PROVIDERS[kind];
@@ -685,7 +692,7 @@ function renderOnboarding() {
       tone: 'cloud',
       iconName: 'key',
       title: 'Conecta Groq',
-      text: 'Añade tu clave gratuita de Groq. Usa Qwen 3.8 con visión para analizar el mercado y leer la pantalla. Pulso AI solo envía los datos del análisis a Groq.',
+      text: 'Añade tu clave gratuita de Groq. Usa GPT-OSS 120B para texto y Qwen 3.8 con visión para analizar el mercado y leer la pantalla. Pulso AI solo envía los datos del análisis a Groq.',
       actions: [
         actionButton('Abrir ajustes', 'key', () => openSettings({ focusProvider: 'groq' })),
         actionLink('Conseguir clave gratis ↗', GROQ_KEYS_URL),
@@ -759,7 +766,8 @@ function renderOnboarding() {
 /* Análisis                                                            */
 /* ------------------------------------------------------------------ */
 
-function buildDisplayResult(market, aiResult) {
+function buildDisplayResult(market, aiResult, { higherContext = null } = {}) {
+  const indicators = market.indicators;
   return {
     version: 1,
     symbol: market.symbol,
@@ -772,8 +780,19 @@ function buildDisplayResult(market, aiResult) {
     high24h: market.high24h,
     low24h: market.low24h,
     sparkline: market.sparkline,
-    indicators: market.indicators,
+    indicators,
     closedCandles: market.closedCount,
+    technicalVote: technicalVote({
+      price: market.price,
+      ema20: indicators?.ema20,
+      ema50: indicators?.ema50,
+      ema200: indicators?.ema200,
+      rsi: indicators?.rsi14,
+      adx: indicators?.adx14,
+    }),
+    higherContext: higherContext
+      ? { timeframe: higherContext.intervalo, trend: higherContext.tendencia_ema }
+      : null,
     analysis: aiResult.analysis,
     provider: {
       kind: aiResult.provider.kind,
@@ -836,11 +855,17 @@ async function runAnalysis({ manual = true } = {}) {
 
     setStage('Obteniendo datos de Binance…', null);
     await yieldToPaint();
-    const market = await fetchMarketData(symbol, state.timeframe);
+    const [market, higherContext] = await Promise.all([
+      fetchMarketData(symbol, state.timeframe),
+      fetchHigherTimeframeContext(symbol, state.timeframe).catch((error) => {
+        console.warn('[Pulso AI] no se pudo obtener la tendencia mayor', error);
+        return null;
+      }),
+    ]);
 
     setStage('Calculando indicadores técnicos…', null);
     await yieldToPaint();
-    const snapshot = buildMarketSnapshot(market);
+    const snapshot = buildMarketSnapshot(market, { higherContext });
 
     let aiResult;
     if (provider.kind === 'local') {
@@ -867,7 +892,7 @@ async function runAnalysis({ manual = true } = {}) {
       aiResult = await analyzeWithOpenRouter(snapshot, provider.apiKey, { timeframe: state.timeframe });
     }
 
-    const result = buildDisplayResult(market, aiResult);
+    const result = buildDisplayResult(market, aiResult, { higherContext });
     state.lastResult = result;
     updateHeaderEngine();
     try {
@@ -1039,7 +1064,7 @@ function createTechItem(label, value, detail, tone = 'neutral') {
   return item;
 }
 
-function renderTech(indicators, closedCandles) {
+function renderTech(indicators, closedCandles, { technicalVote: vote = '', higherContext = null } = {}) {
   const summary = summarizeIndicators(indicators);
   const histogram = summary.macd.value;
   let histogramText = 'Sin datos';
@@ -1056,9 +1081,13 @@ function renderTech(indicators, closedCandles) {
   );
 
   const count = Number(closedCandles);
-  els.resTechNote.textContent = Number.isFinite(count) && count > 0
-    ? `Calculado con ${count} velas cerradas`
-    : 'Calculado con velas cerradas';
+  const base = Number.isFinite(count) && count > 0
+    ? `${count} velas cerradas`
+    : 'Velas cerradas';
+  const extras = [];
+  if (vote) extras.push(`Voto técnico: ${vote}`);
+  if (higherContext?.trend) extras.push(`Tendencia ${higherContext.timeframe}: ${higherContext.trend}`);
+  els.resTechNote.textContent = extras.length ? `${base} · ${extras.join(' · ')}` : base;
 }
 
 function distancePercent(level, price) {
@@ -1187,7 +1216,12 @@ function showResult(result, { fromCache = false } = {}) {
   els.resRisks.replaceChildren(...risks.map((risk) => createEl('li', '', risk)));
   els.risksCard.hidden = risks.length === 0;
 
-  if (!isScreen) renderTech(result.indicators, result.closedCandles ?? result.indicators?.closedCandles);
+  if (!isScreen) {
+    renderTech(result.indicators, result.closedCandles ?? result.indicators?.closedCandles, {
+      technicalVote: result.technicalVote,
+      higherContext: result.higherContext,
+    });
+  }
 
   els.resCacheNote.hidden = !fromCache || isScreen;
   els.resCacheNote.textContent = fromCache && !isScreen
@@ -1263,6 +1297,27 @@ function renderBacktestResult(result) {
   els.backtestMeta.textContent = `${result.totalCandles} velas cerradas · ${result.candlesEvaluated} evaluadas · ${formatShortDate(result.periodStart)} → ${formatShortDate(result.periodEnd)} · ${result.pair} ${result.timeframe}`;
 }
 
+function renderEngineStats(stats) {
+  const rows = Array.isArray(stats?.byProvider) ? stats.byProvider : [];
+  if (!rows.length) {
+    els.engineStats.replaceChildren(createEl('li', 'engine-empty', 'Aún no hay señales cerradas por motor. Cuando venzan las pendientes, verás aquí el acierto de cada uno.'));
+    return;
+  }
+  els.engineStats.replaceChildren(...rows.map((entry) => {
+    const item = createEl('li', 'engine-stat');
+    const top = createEl('div', 'engine-stat-top');
+    top.append(
+      createEl('span', `engine-dot-mark ${entry.kind}`),
+      createEl('span', 'engine-name', providerLabel(entry.kind)),
+      createEl('span', 'engine-model', entry.model || 'modelo automático'),
+      createEl('strong', 'engine-rate', formatWinRate(entry.rate)),
+    );
+    const detail = `${entry.wins} de ${entry.resolved} ${entry.resolved === 1 ? 'acierto' : 'aciertos'} · ${entry.losses} ${entry.losses === 1 ? 'fallo' : 'fallos'}${entry.resolved < 5 ? ' · muestra baja' : ''}`;
+    item.append(top, createEl('div', 'engine-detail', detail));
+    return item;
+  }));
+}
+
 function renderSignalsCard(records = state.signalsSnapshot) {
   const stats = summarizeSignalLog(records);
   state.signalsSnapshot = Array.isArray(records) ? records : [];
@@ -1313,12 +1368,11 @@ function renderSignalsCard(records = state.signalsSnapshot) {
       item.append(createEl('div', 'log-detail', `Entrada ${formatPriceLocal(record.entryPrice)} → salida ${formatPriceLocal(record.exitPrice)}${change ? ` (${change})` : ''}`));
     }
 
-    const providerText = record.provider?.kind === 'local'
-      ? 'IA local'
-      : (PROVIDER_NAMES[record.provider?.kind] || 'IA');
+    const providerText = providerLabel(record.provider?.kind);
     item.append(createEl('div', 'log-meta', `Señal: ${formatShortDate(record.createdAt)} · ${providerText} · confianza ${record.confidence} % · horizonte ${record.horizonLabel || `${record.horizonCandles} velas`}`));
     return item;
   }));
+  renderEngineStats(stats);
 }
 
 async function refreshAccuracy() {

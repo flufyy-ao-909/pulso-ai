@@ -449,6 +449,8 @@ html.preview .app {
 .section-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; }
 .section-head h3 { margin: 0; font-size: 12px; font-weight: 700; letter-spacing: 0.01em; color: #e8eef8; }
 .tiny-note { font-size: 9px; color: var(--muted-2); white-space: nowrap; }
+#tech-card .section-head { flex-wrap: wrap; align-items: baseline; row-gap: 2px; }
+#tech-card .tiny-note { white-space: normal; line-height: 1.45; }
 .rr-pill { font-family: var(--mono); font-size: 9.5px; font-weight: 700; color: var(--buy); padding: 3px 7px; border-radius: 6px; background: rgba(60, 230, 176, 0.1); white-space: nowrap; }
 .plan-card { padding: 13px 14px 14px; }
 .plan-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
@@ -538,6 +540,19 @@ html.preview .app {
 .log-result.is-pending { color: var(--hold); background: rgba(245, 185, 66, 0.1); }
 .log-detail { font-family: var(--mono); font-size: 9.5px; color: var(--muted); overflow-wrap: anywhere; }
 .log-meta { font-size: 9px; color: var(--muted-2); }
+.engine-stats { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 7px; }
+.engine-stat { display: flex; flex-direction: column; gap: 4px; padding: 8px 9px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.06); background: rgba(6, 11, 21, 0.5); }
+.engine-stat-top { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.engine-dot-mark { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--muted); }
+.engine-dot-mark.local { background: var(--accent); }
+.engine-dot-mark.gemini { background: var(--blue); }
+.engine-dot-mark.groq { background: var(--hold); }
+.engine-dot-mark.openrouter { background: #b99cff; }
+.engine-name { font-size: 11px; font-weight: 700; color: var(--text); white-space: nowrap; }
+.engine-model { font-family: var(--mono); font-size: 8.5px; color: var(--muted-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.engine-rate { margin-left: auto; flex: none; font-family: var(--mono); font-size: 12px; font-weight: 700; color: var(--accent); }
+.engine-detail { font-size: 9px; color: var(--muted); }
+.engine-empty { padding: 8px 9px; border-radius: 10px; border: 1px dashed rgba(255, 255, 255, 0.08); font-size: 10.5px; line-height: 1.5; color: var(--muted); }
 
 /* Ajustes */
 #view-settings { padding: 12px 16px 18px; display: flex; flex-direction: column; gap: 11px; }
