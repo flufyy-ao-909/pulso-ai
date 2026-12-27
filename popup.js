@@ -15,9 +15,15 @@ import {
   prepareLocalAI,
   analyzeWithLocal,
   analyzeWithGemini,
+  analyzeWithGroq,
+  analyzeWithOpenRouter,
   analyzeScreenWithLocal,
   analyzeScreenWithGemini,
+  analyzeScreenWithGroq,
+  analyzeScreenWithOpenRouter,
   testGeminiConnection,
+  testGroqConnection,
+  testOpenRouterConnection,
   AIError,
 } from './src/ai.js';
 import { captureVisibleTab, optimizeScreenshot, ScreenError } from './src/screen.js';
@@ -128,6 +134,16 @@ const els = {
   toggleKey: $('toggle-key'),
   saveGemini: $('save-gemini'),
   geminiStatus: $('gemini-status'),
+  groqDot: $('groq-dot'),
+  groqKey: $('groq-key'),
+  toggleGroqKey: $('toggle-groq-key'),
+  saveGroq: $('save-groq'),
+  groqStatus: $('groq-status'),
+  openrouterDot: $('openrouter-dot'),
+  openrouterKey: $('openrouter-key'),
+  toggleOpenrouterKey: $('toggle-openrouter-key'),
+  saveOpenrouter: $('save-openrouter'),
+  openrouterStatus: $('openrouter-status'),
   closeAccuracy: $('close-accuracy'),
   backtestCard: $('backtest-card'),
   backtestContext: $('backtest-context'),
@@ -152,14 +168,14 @@ const els = {
 };
 
 const state = {
-  settings: { provider: 'auto', apiKey: '', symbol: 'BTC', timeframe: '1h' },
+  settings: { provider: 'auto', apiKey: '', groqApiKey: '', openRouterApiKey: '', symbol: 'BTC', timeframe: '1h' },
   timeframe: '1h',
   localStatus: 'unavailable',
   busy: false,
   preparingLocal: false,
   localProgress: null,
   localError: '',
-  testingGemini: false,
+  testingProvider: null,
   view: 'main',
   panel: 'none',
   lastResult: null,
@@ -186,6 +202,46 @@ const SIGNAL_META = {
   VENDER: { label: 'VENDER', sub: 'Sesgo bajista', cls: 'is-sell', icon: 'arrowDown' },
   ESPERAR: { label: 'ESPERAR', sub: 'Sin señal clara', cls: 'is-hold', icon: 'minus' },
 };
+
+const GEMINI_KEYS_URL = 'https://aistudio.google.com/app/apikey';
+const GROQ_KEYS_URL = 'https://console.groq.com/keys';
+const OPENROUTER_KEYS_URL = 'https://openrouter.ai/settings/keys';
+const CLOUD_KINDS = ['gemini', 'groq', 'openrouter'];
+const CLOUD_PROVIDERS = {
+  gemini: { name: 'Google Gemini', shortName: 'Gemini', field: 'apiKey', keyLabel: 'clave de Gemini' },
+  groq: { name: 'Groq', shortName: 'Groq', field: 'groqApiKey', keyLabel: 'clave de Groq' },
+  openrouter: { name: 'OpenRouter', shortName: 'OpenRouter', field: 'openRouterApiKey', keyLabel: 'clave de OpenRouter' },
+};
+const PROVIDER_NAMES = { gemini: 'Google Gemini', groq: 'Groq', openrouter: 'OpenRouter' };
+const ALL_PROVIDERS = ['auto', 'local', 'gemini', 'groq', 'openrouter'];
+
+function cloudKey(kind) {
+  const info = CLOUD_PROVIDERS[kind];
+  return info ? String(state.settings[info.field] || '') : '';
+}
+
+function cloudConfigured() {
+  for (const kind of CLOUD_KINDS) {
+    if (cloudKey(kind)) return { kind, label: CLOUD_PROVIDERS[kind].shortName };
+  }
+  return null;
+}
+
+function providerUi(kind) {
+  if (kind === 'gemini') {
+    return { input: els.geminiKey, toggle: els.toggleKey, save: els.saveGemini, status: els.geminiStatus, dot: els.geminiDot };
+  }
+  if (kind === 'groq') {
+    return { input: els.groqKey, toggle: els.toggleGroqKey, save: els.saveGroq, status: els.groqStatus, dot: els.groqDot };
+  }
+  return {
+    input: els.openrouterKey,
+    toggle: els.toggleOpenrouterKey,
+    save: els.saveOpenrouter,
+    status: els.openrouterStatus,
+    dot: els.openrouterDot,
+  };
+}
 
 function icon(name, size = 18, strokeWidth = 2) {
   const span = document.createElement('span');
@@ -271,7 +327,7 @@ function providerDisplay(provider, vision = false) {
   if (!provider) return vision ? 'IA · visión' : 'IA';
   const base = provider.kind === 'local'
     ? 'IA local · Gemini Nano'
-    : `Google Gemini · ${provider.model || 'modelo automático'}`;
+    : `${PROVIDER_NAMES[provider.kind] || 'IA'} · ${provider.model || 'modelo automático'}`;
   return vision ? `${base} · visión` : base;
 }
 
@@ -315,13 +371,15 @@ function applySettingsToForm() {
   els.assetInput.value = state.settings.symbol || 'BTC';
   els.providerInputs.forEach((input) => { input.checked = input.value === state.settings.provider; });
   els.geminiKey.value = state.settings.apiKey || '';
+  els.groqKey.value = state.settings.groqApiKey || '';
+  els.openrouterKey.value = state.settings.openRouterApiKey || '';
   syncTimeframeButtons();
   updateQuoteSuffix();
   updateChipActive();
 }
 
 function updateHeaderEngine() {
-  const { provider, apiKey } = state.settings;
+  const { provider } = state.settings;
   const local = state.localStatus;
   let label = 'Configurar IA';
   let tone = 'is-off';
@@ -330,12 +388,13 @@ function updateHeaderEngine() {
     if (local === 'available') { label = 'IA local'; tone = 'is-local'; }
     else if (local === 'downloadable' || local === 'downloading') { label = 'IA local'; tone = 'is-off'; }
     else { label = 'Sin motor'; tone = 'is-off'; }
-  } else if (provider === 'gemini') {
-    if (apiKey) { label = 'Gemini'; tone = 'is-cloud'; }
+  } else if (CLOUD_PROVIDERS[provider]) {
+    if (cloudKey(provider)) { label = CLOUD_PROVIDERS[provider].shortName; tone = 'is-cloud'; }
   } else if (local === 'available') {
     label = 'IA local'; tone = 'is-local';
-  } else if (apiKey) {
-    label = 'Gemini'; tone = 'is-cloud';
+  } else {
+    const cloud = cloudConfigured();
+    if (cloud) { label = cloud.label; tone = 'is-cloud'; }
   }
 
   els.engineLabel.textContent = label;
@@ -392,8 +451,17 @@ function setStage(text, progress = null) {
 function normalizeError(error) {
   if (error instanceof AIError) {
     const titles = {
-      NO_KEY: 'Falta la clave de Gemini',
+      NO_KEY: 'Falta la clave de API',
       NO_MODEL: 'Sin modelos disponibles',
+      CLOUD_AUTH: 'Clave API no válida',
+      CLOUD_BILLING: 'Sin saldo en el proveedor',
+      CLOUD_RATE_LIMIT: 'Límite de uso alcanzado',
+      CLOUD_MODEL: 'Modelo no disponible',
+      CLOUD_BAD_REQUEST: 'Solicitud rechazada por el proveedor',
+      CLOUD_BLOCKED: 'Respuesta bloqueada',
+      CLOUD_TRUNCATED: 'Respuesta incompleta',
+      CLOUD_EMPTY: 'Respuesta vacía',
+      CLOUD_HTTP: 'Error del proveedor de IA',
       LOCAL_UNAVAILABLE: 'IA local no disponible',
       LOCAL_ACTIVATION: 'Pulsa el botón para continuar',
       LOCAL_CONTEXT: 'Contexto insuficiente',
@@ -450,12 +518,11 @@ async function refreshLocalStatus() {
 }
 
 /**
- * Devuelve {kind:'local'} | {kind:'gemini', apiKey} | null.
+ * Devuelve {kind:'local'} | {kind:'gemini'|'groq'|'openrouter', apiKey} | null.
  * En modo manual puede iniciar la descarga del modelo local.
  */
 async function resolveProvider({ manual, mode = 'market' } = {}) {
   const provider = state.settings.provider;
-  const key = state.settings.apiKey;
   const screen = mode === 'screen';
   let local = state.localStatus;
 
@@ -476,34 +543,38 @@ async function resolveProvider({ manual, mode = 'market' } = {}) {
       if (!manual) return null;
       throw new AIError(
         screen
-          ? 'La IA local no puede leer imágenes en este navegador. Cambia a Google Gemini en Ajustes.'
-          : 'La IA local no está disponible en este navegador. Cambia a Google Gemini en Ajustes.',
+          ? 'La IA local no puede leer imágenes en este navegador. Cambia a Google Gemini, Groq u OpenRouter en Ajustes.'
+          : 'La IA local no está disponible en este navegador. Cambia a Google Gemini, Groq u OpenRouter en Ajustes.',
         'LOCAL_UNAVAILABLE',
       );
     }
     if (!manual && local !== 'available') return null;
     kind = 'local';
-  } else if (provider === 'gemini') {
-    if (!key) {
+  } else if (CLOUD_PROVIDERS[provider]) {
+    if (!cloudKey(provider)) {
       if (!manual) return null;
+      const name = CLOUD_PROVIDERS[provider].name;
       throw new AIError(
         screen
-          ? 'Añade tu clave de Gemini en Ajustes para leer la pantalla.'
-          : 'Añade tu clave de Gemini en Ajustes para usar este motor.',
+          ? `Añade tu clave de ${name} en Ajustes para leer la pantalla.`
+          : `Añade tu clave de ${name} en Ajustes para usar este motor.`,
         'NO_KEY',
       );
     }
-    kind = 'gemini';
+    kind = provider;
   } else {
     if (local === 'available') kind = 'local';
-    else if (key) kind = 'gemini';
-    else if (manual && canPrepare) kind = 'local';
-    else if (screen && manual) {
-      throw new AIError(
-        'Para leer la pantalla necesitas Google Gemini o la IA local con visión. Añade una clave gratuita en Ajustes.',
-        'SCREEN_NO_PROVIDER',
-      );
-    } else return null;
+    else {
+      const cloud = cloudConfigured();
+      if (cloud) kind = cloud.kind;
+      else if (manual && canPrepare) kind = 'local';
+      else if (screen && manual) {
+        throw new AIError(
+          'Para leer la pantalla necesitas la IA local con visión o una clave de Google Gemini, Groq u OpenRouter. Añádela en Ajustes.',
+          'SCREEN_NO_PROVIDER',
+        );
+      } else return null;
+    }
   }
 
   if (kind === 'local' && local !== 'available' && manual) {
@@ -522,7 +593,8 @@ async function resolveProvider({ manual, mode = 'market' } = {}) {
     await yieldToPaint();
   }
 
-  return kind === 'local' ? { kind: 'local' } : { kind: 'gemini', apiKey: key };
+  if (kind === 'local') return { kind: 'local' };
+  return { kind, apiKey: cloudKey(kind) };
 }
 
 /* ------------------------------------------------------------------ */
@@ -537,9 +609,9 @@ function actionButton(label, iconName, onClick, variant = 'primary') {
   return button;
 }
 
-function actionLink(label) {
+function actionLink(label, href = GEMINI_KEYS_URL) {
   const link = createEl('a', 'link-btn', label);
-  link.href = 'https://aistudio.google.com/app/apikey';
+  link.href = href;
   link.target = '_blank';
   link.rel = 'noopener noreferrer';
   return link;
@@ -573,42 +645,74 @@ function makeOnboarding({ tone = '', iconName = 'sparkles', title, text, feature
 }
 
 function renderOnboarding() {
-  const { provider, apiKey } = state.settings;
+  const { provider } = state.settings;
   const local = state.localStatus;
-  const hasKey = Boolean(apiKey);
+  const cloud = cloudConfigured();
 
   if (provider === 'local' && local === 'unavailable') {
     makeOnboarding({
       tone: 'warn',
       iconName: 'chip',
       title: 'La IA local no está disponible',
-      text: 'Este navegador no puede ejecutar Gemini Nano. Puedes usar Google Gemini con una clave gratuita y seguir analizando el mercado.',
+      text: 'Este navegador no puede ejecutar Gemini Nano. Puedes usar Google Gemini, Groq u OpenRouter con una clave gratuita y seguir analizando el mercado.',
       actions: [
-        actionButton('Usar Google Gemini', 'sparkles', () => openSettings({ focusGemini: true, selectProvider: 'gemini' })),
+        actionButton('Usar Google Gemini', 'sparkles', () => openSettings({ focusProvider: 'gemini', selectProvider: 'gemini' })),
+        actionLink('Groq ↗', GROQ_KEYS_URL),
+        actionLink('OpenRouter ↗', OPENROUTER_KEYS_URL),
       ],
       note: 'La IA local requiere Chrome de escritorio reciente con hardware compatible.',
     });
     return;
   }
 
-  if (provider === 'gemini' && !hasKey) {
+  if (provider === 'gemini' && !cloudKey('gemini')) {
     makeOnboarding({
       tone: 'cloud',
       iconName: 'key',
       title: 'Conecta Google Gemini',
       text: 'Añade tu clave gratuita de Google AI Studio. Pulso AI envía solo el resumen numérico del mercado o la captura que decidas analizar; no guarda tus capturas.',
       actions: [
-        actionButton('Abrir ajustes', 'key', () => openSettings({ focusGemini: true })),
-        actionLink('Conseguir clave gratis ↗'),
+        actionButton('Abrir ajustes', 'key', () => openSettings({ focusProvider: 'gemini' })),
+        actionLink('Conseguir clave gratis ↗', GEMINI_KEYS_URL),
       ],
       note: 'La clave se guarda solo en este navegador.',
     });
     return;
   }
 
+  if (provider === 'groq' && !cloudKey('groq')) {
+    makeOnboarding({
+      tone: 'cloud',
+      iconName: 'key',
+      title: 'Conecta Groq',
+      text: 'Añade tu clave gratuita de Groq. Usa Qwen 3.8 con visión para analizar el mercado y leer la pantalla. Pulso AI solo envía los datos del análisis a Groq.',
+      actions: [
+        actionButton('Abrir ajustes', 'key', () => openSettings({ focusProvider: 'groq' })),
+        actionLink('Conseguir clave gratis ↗', GROQ_KEYS_URL),
+      ],
+      note: 'La clave se guarda solo en este navegador. El plan gratuito tiene límites diarios.',
+    });
+    return;
+  }
+
+  if (provider === 'openrouter' && !cloudKey('openrouter')) {
+    makeOnboarding({
+      tone: 'cloud',
+      iconName: 'key',
+      title: 'Conecta OpenRouter',
+      text: 'Añade tu clave gratuita de OpenRouter. Elige automáticamente un modelo gratuito con visión para analizar el mercado y leer la pantalla.',
+      actions: [
+        actionButton('Abrir ajustes', 'key', () => openSettings({ focusProvider: 'openrouter' })),
+        actionLink('Conseguir clave gratis ↗', OPENROUTER_KEYS_URL),
+      ],
+      note: 'La clave se guarda solo en este navegador. Los modelos gratis tienen límite diario y pueden cambiar.',
+    });
+    return;
+  }
+
   if ((provider === 'auto' || provider === 'local')
     && (local === 'downloadable' || local === 'downloading')
-    && !(provider === 'auto' && hasKey)) {
+    && !(provider === 'auto' && cloud)) {
     const downloading = local === 'downloading';
     makeOnboarding({
       iconName: 'chip',
@@ -619,19 +723,19 @@ function renderOnboarding() {
       features: ['Gratis', 'Privado', 'En tu equipo'],
       actions: [
         actionButton(downloading ? 'Continuar preparación' : 'Preparar IA local', 'sparkles', () => runAnalysis({ manual: true })),
-        actionButton('Usar Google Gemini', null, () => openSettings({ focusGemini: true, selectProvider: 'gemini' }), 'ghost'),
+        actionButton('Usar Google Gemini', null, () => openSettings({ focusProvider: 'gemini', selectProvider: 'gemini' }), 'ghost'),
       ],
       note: 'La descarga se hace una sola vez. Requiere Chrome de escritorio reciente con hardware compatible.',
     });
     return;
   }
 
-  if (provider === 'auto' && hasKey) {
+  if (provider === 'auto' && cloud) {
     makeOnboarding({
       tone: 'cloud',
       iconName: 'sparkles',
       title: 'Todo listo para analizar',
-      text: 'Pulsa «Analizar con IA» para obtener una señal con Google Gemini.',
+      text: `Pulsa «Analizar con IA» para obtener una señal con ${cloud.kind === 'gemini' ? 'Google Gemini' : cloud.label}.`,
       actions: [actionButton('Analizar ahora', 'sparkles', () => runAnalysis({ manual: true }))],
     });
     return;
@@ -641,12 +745,13 @@ function renderOnboarding() {
     tone: 'cloud',
     iconName: 'sparkles',
     title: 'Activa tu analista de IA',
-    text: 'La IA local no está disponible en este navegador. Conecta una clave gratuita de Google Gemini y empieza en menos de un minuto.',
+    text: 'La IA local no está disponible en este navegador. Conecta una clave gratuita de Google Gemini, Groq u OpenRouter y empieza en menos de un minuto.',
     actions: [
-      actionButton('Conectar Gemini', 'key', () => openSettings({ focusGemini: true, selectProvider: 'gemini' })),
-      actionLink('Conseguir clave gratis ↗'),
+      actionButton('Conectar Gemini', 'key', () => openSettings({ focusProvider: 'gemini', selectProvider: 'gemini' })),
+      actionLink('Groq ↗', GROQ_KEYS_URL),
+      actionLink('OpenRouter ↗', OPENROUTER_KEYS_URL),
     ],
-    note: 'Solo necesitas una clave gratuita de Google AI Studio.',
+    note: 'Solo necesitas una clave gratuita; se guarda en este navegador.',
   });
 }
 
@@ -748,10 +853,18 @@ async function runAnalysis({ manual = true } = {}) {
           else setStage(`Descargando el modelo local… ${Math.round(progress * 100)} %`, progress);
         },
       });
-    } else {
+    } else if (provider.kind === 'gemini') {
       setStage('Consultando a Google Gemini…', null);
       await yieldToPaint();
       aiResult = await analyzeWithGemini(snapshot, provider.apiKey, { timeframe: state.timeframe });
+    } else if (provider.kind === 'groq') {
+      setStage('Consultando a Groq…', null);
+      await yieldToPaint();
+      aiResult = await analyzeWithGroq(snapshot, provider.apiKey, { timeframe: state.timeframe });
+    } else {
+      setStage('Consultando a OpenRouter…', null);
+      await yieldToPaint();
+      aiResult = await analyzeWithOpenRouter(snapshot, provider.apiKey, { timeframe: state.timeframe });
     }
 
     const result = buildDisplayResult(market, aiResult);
@@ -804,10 +917,18 @@ async function runScreenAnalysis() {
           else setStage(`Descargando el modelo local… ${Math.round(progress * 100)} %`, progress);
         },
       });
-    } else {
+    } else if (provider.kind === 'gemini') {
       setStage('Consultando a Google Gemini…', null);
       await yieldToPaint();
       aiResult = await analyzeScreenWithGemini(image, provider.apiKey);
+    } else if (provider.kind === 'groq') {
+      setStage('Consultando a Groq…', null);
+      await yieldToPaint();
+      aiResult = await analyzeScreenWithGroq(image, provider.apiKey);
+    } else {
+      setStage('Consultando a OpenRouter…', null);
+      await yieldToPaint();
+      aiResult = await analyzeScreenWithOpenRouter(image, provider.apiKey);
     }
 
     const result = {
@@ -1194,7 +1315,7 @@ function renderSignalsCard(records = state.signalsSnapshot) {
 
     const providerText = record.provider?.kind === 'local'
       ? 'IA local'
-      : record.provider?.kind === 'gemini' ? 'Google Gemini' : 'IA';
+      : (PROVIDER_NAMES[record.provider?.kind] || 'IA');
     item.append(createEl('div', 'log-meta', `Señal: ${formatShortDate(record.createdAt)} · ${providerText} · confianza ${record.confidence} % · horizonte ${record.horizonLabel || `${record.horizonCandles} velas`}`));
     return item;
   }));
@@ -1247,7 +1368,7 @@ async function refreshAccuracy() {
 }
 
 async function openAccuracy() {
-  if (state.busy || state.preparingLocal || state.testingGemini || state.backtestBusy) return;
+  if (state.busy || state.preparingLocal || state.testingProvider || state.backtestBusy) return;
   state.view = 'accuracy';
   els.viewMain.hidden = true;
   els.viewSettings.hidden = true;
@@ -1277,24 +1398,30 @@ function closeAccuracy() {
 /* Ajustes                                                             */
 /* ------------------------------------------------------------------ */
 
-function setGeminiStatus(message, tone = '') {
-  els.geminiStatus.textContent = message || '';
-  els.geminiStatus.className = `form-status${tone ? ` ${tone}` : ''}`;
+function setProviderStatus(kind, message, tone = '') {
+  const { status } = providerUi(kind);
+  status.textContent = message || '';
+  status.className = `form-status${tone ? ` ${tone}` : ''}`;
 }
 
-function updateGeminiIndicators() {
-  const hasKey = Boolean(state.settings.apiKey);
-  els.geminiDot.className = `status-dot ${hasKey ? 'is-cloud' : 'is-off'}`;
+function updateProviderIndicators() {
+  for (const kind of CLOUD_KINDS) {
+    const { dot } = providerUi(kind);
+    dot.className = `status-dot ${cloudKey(kind) ? 'is-cloud' : 'is-off'}`;
+  }
 }
 
 function updateSettingsBusyControls() {
-  const locked = state.preparingLocal || state.testingGemini;
+  const locked = state.preparingLocal || Boolean(state.testingProvider);
   els.closeSettings.disabled = locked;
   els.providerInputs.forEach((input) => { input.disabled = locked; });
-  els.saveGemini.disabled = state.testingGemini || state.preparingLocal;
-  els.saveGemini.textContent = state.testingGemini ? 'Probando…' : 'Guardar y probar';
-  els.toggleKey.disabled = locked;
-  els.geminiKey.disabled = locked;
+  for (const kind of CLOUD_KINDS) {
+    const { input, toggle, save } = providerUi(kind);
+    save.disabled = Boolean(state.testingProvider) || state.preparingLocal;
+    save.textContent = state.testingProvider === kind ? 'Probando…' : 'Guardar y probar';
+    toggle.disabled = locked;
+    input.disabled = locked;
+  }
 }
 
 function renderLocalPanel() {
@@ -1339,7 +1466,7 @@ function renderLocalPanel() {
     els.prepareLocal.hidden = true;
     els.localProgress.hidden = true;
     els.localProgressBar.style.width = '0%';
-    els.localNote.textContent = 'Necesitas Chrome de escritorio reciente con hardware compatible (16 GB de RAM o más). También puedes usar Google Gemini.';
+    els.localNote.textContent = 'Necesitas Chrome de escritorio reciente con hardware compatible (16 GB de RAM o más). También puedes usar Google Gemini, Groq u OpenRouter.';
   }
 
   updateSettingsBusyControls();
@@ -1347,19 +1474,22 @@ function renderLocalPanel() {
 
 function renderSettingsState() {
   els.providerInputs.forEach((input) => { input.checked = input.value === state.settings.provider; });
-  els.geminiKey.value = state.settings.apiKey || '';
-  els.geminiKey.type = 'password';
-  els.toggleKey.textContent = 'Mostrar';
-  els.toggleKey.setAttribute('aria-label', 'Mostrar clave');
-  setGeminiStatus('');
-  updateGeminiIndicators();
+  for (const kind of CLOUD_KINDS) {
+    const { input, toggle } = providerUi(kind);
+    input.value = cloudKey(kind);
+    input.type = 'password';
+    toggle.textContent = 'Mostrar';
+    toggle.setAttribute('aria-label', 'Mostrar clave');
+    setProviderStatus(kind, '');
+  }
+  updateProviderIndicators();
   renderLocalPanel();
 }
 
-async function openSettings({ focusGemini = false, selectProvider = null } = {}) {
-  if (state.busy || state.preparingLocal || state.testingGemini || state.backtestBusy) return;
+async function openSettings({ focusProvider = null, selectProvider = null } = {}) {
+  if (state.busy || state.preparingLocal || state.testingProvider || state.backtestBusy) return;
 
-  if (selectProvider && ['auto', 'local', 'gemini'].includes(selectProvider) && state.settings.provider !== selectProvider) {
+  if (selectProvider && ALL_PROVIDERS.includes(selectProvider) && state.settings.provider !== selectProvider) {
     state.settings.provider = selectProvider;
     state.settingsDirty = true;
     try {
@@ -1377,10 +1507,13 @@ async function openSettings({ focusGemini = false, selectProvider = null } = {})
   els.viewSettings.hidden = false;
   els.app.scrollTop = 0;
 
-  if (focusGemini) {
+  const focusKind = focusProvider || (CLOUD_PROVIDERS[selectProvider] ? selectProvider : null);
+  if (focusKind && CLOUD_PROVIDERS[focusKind]) {
     setTimeout(() => {
       try {
-        els.geminiKey.focus();
+        const input = providerUi(focusKind).input;
+        input.focus();
+        input.closest('.settings-card')?.scrollIntoView({ block: 'center' });
       } catch {
         // Sin foco disponible.
       }
@@ -1392,7 +1525,7 @@ async function openSettings({ focusGemini = false, selectProvider = null } = {})
 }
 
 async function closeSettings() {
-  if (state.preparingLocal || state.testingGemini) return;
+  if (state.preparingLocal || state.testingProvider) return;
   state.view = 'main';
   els.viewSettings.hidden = true;
   els.viewMain.hidden = false;
@@ -1411,7 +1544,7 @@ async function closeSettings() {
 }
 
 async function handleProviderChange(value) {
-  if (!['auto', 'local', 'gemini'].includes(value)) return;
+  if (!ALL_PROVIDERS.includes(value)) return;
   if (state.settings.provider === value) return;
   state.settings.provider = value;
   state.settingsDirty = true;
@@ -1421,8 +1554,8 @@ async function handleProviderChange(value) {
     console.warn('[Pulso AI] no se pudo guardar el motor', error);
   }
   updateHeaderEngine();
-  updateGeminiIndicators();
-  setGeminiStatus('');
+  updateProviderIndicators();
+  for (const kind of CLOUD_KINDS) setProviderStatus(kind, '');
 }
 
 async function handlePrepareLocal() {
@@ -1461,64 +1594,71 @@ async function handlePrepareLocal() {
   }
 }
 
-async function handleSaveGemini() {
-  if (state.testingGemini || state.preparingLocal) return;
-  const rawKey = els.geminiKey.value.trim();
+async function handleSaveProviderKey(kind) {
+  if (state.testingProvider || state.preparingLocal) return;
+  const info = CLOUD_PROVIDERS[kind];
+  if (!info) return;
+  const { input } = providerUi(kind);
+  const rawKey = input.value.trim();
+  const field = info.field;
 
   if (!rawKey) {
-    const hadKey = Boolean(state.settings.apiKey);
-    state.settings.apiKey = '';
+    const hadKey = Boolean(cloudKey(kind));
+    state.settings[field] = '';
     try {
-      state.settings = await saveSettings({ apiKey: '' });
+      state.settings = await saveSettings({ [field]: '' });
     } catch (error) {
       console.warn('[Pulso AI] no se pudo borrar la clave', error);
     }
     if (hadKey) state.settingsDirty = true;
-    updateGeminiIndicators();
+    updateProviderIndicators();
     updateHeaderEngine();
     if (hadKey) {
-      setGeminiStatus('Clave eliminada de este navegador.', '');
+      setProviderStatus(kind, 'Clave eliminada de este navegador.', '');
     } else {
-      setGeminiStatus(
-        state.settings.provider === 'gemini'
-          ? 'Escribe una clave para usar Google Gemini.'
-          : 'Escribe una clave de Gemini.',
+      setProviderStatus(
+        kind,
+        state.settings.provider === kind ? `Escribe una clave para usar ${info.name}.` : `Escribe una ${info.keyLabel}.`,
         'is-error',
       );
     }
     return;
   }
 
-  state.testingGemini = true;
+  state.testingProvider = kind;
   updateSettingsBusyControls();
-  setGeminiStatus('Probando conexión con Google…', '');
+  setProviderStatus(kind, `Probando conexión con ${kind === 'gemini' ? 'Google' : info.name}…`, '');
 
   try {
-    const { model } = await testGeminiConnection(rawKey);
-    state.settings.apiKey = rawKey;
+    const testFn = kind === 'gemini'
+      ? testGeminiConnection
+      : kind === 'groq' ? testGroqConnection : testOpenRouterConnection;
+    const { model } = await testFn(rawKey);
+    state.settings[field] = rawKey;
     try {
-      state.settings = await saveSettings({ apiKey: rawKey });
+      state.settings = await saveSettings({ [field]: rawKey });
     } catch (error) {
       console.warn('[Pulso AI] no se pudo guardar la clave', error);
     }
     state.settingsDirty = true;
-    updateGeminiIndicators();
+    updateProviderIndicators();
     updateHeaderEngine();
-    setGeminiStatus(`Conexión correcta. Modelo: ${model}.`, 'is-ok');
+    setProviderStatus(kind, `Conexión correcta. Modelo: ${model}.`, 'is-ok');
   } catch (error) {
-    console.error('[Pulso AI] probar Gemini', error);
-    setGeminiStatus(normalizeError(error).message, 'is-error');
+    console.error(`[Pulso AI] probar ${info.name}`, error);
+    setProviderStatus(kind, normalizeError(error).message, 'is-error');
   } finally {
-    state.testingGemini = false;
+    state.testingProvider = null;
     if (state.view === 'settings') updateSettingsBusyControls();
   }
 }
 
-function toggleKeyVisibility() {
-  const show = els.geminiKey.type === 'password';
-  els.geminiKey.type = show ? 'text' : 'password';
-  els.toggleKey.textContent = show ? 'Ocultar' : 'Mostrar';
-  els.toggleKey.setAttribute('aria-label', show ? 'Ocultar clave' : 'Mostrar clave');
+function toggleKeyVisibility(kind = 'gemini') {
+  const { input, toggle } = providerUi(kind);
+  const show = input.type === 'password';
+  input.type = show ? 'text' : 'password';
+  toggle.textContent = show ? 'Ocultar' : 'Mostrar';
+  toggle.setAttribute('aria-label', show ? 'Ocultar clave' : 'Mostrar clave');
 }
 
 /* ------------------------------------------------------------------ */
@@ -1596,14 +1736,17 @@ function bindEvents() {
   });
 
   els.prepareLocal.addEventListener('click', handlePrepareLocal);
-  els.saveGemini.addEventListener('click', handleSaveGemini);
-  els.toggleKey.addEventListener('click', toggleKeyVisibility);
-  els.geminiKey.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') {
-      event.preventDefault();
-      handleSaveGemini();
-    }
-  });
+  for (const kind of CLOUD_KINDS) {
+    const { input, toggle, save } = providerUi(kind);
+    save.addEventListener('click', () => handleSaveProviderKey(kind));
+    toggle.addEventListener('click', () => toggleKeyVisibility(kind));
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        handleSaveProviderKey(kind);
+      }
+    });
+  }
 
   els.screenBtn.addEventListener('click', () => runScreenAnalysis());
   els.errorRetry.addEventListener('click', () => {
@@ -1622,7 +1765,7 @@ async function init() {
   }
   applySettingsToForm();
   bindEvents();
-  updateGeminiIndicators();
+  updateProviderIndicators();
   updateHeaderEngine();
   renderLocalPanel();
   await autoStart();

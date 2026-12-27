@@ -301,7 +301,7 @@
           <span class="radio-ui" aria-hidden="true"></span>
           <span class="provider-copy">
             <strong>Automático <em class="mini-badge">Recomendado</em></strong>
-            <small>Usa la IA local si está lista; si no, Google Gemini.</small>
+            <small>Usa la IA local si está lista; si no, Gemini, Groq u OpenRouter según la clave que tengas.</small>
           </span>
         </label>
         <label class="provider-option">
@@ -318,6 +318,22 @@
           <span class="provider-copy">
             <strong>Google Gemini</strong>
             <small>En la nube. Necesita una clave API gratuita.</small>
+          </span>
+        </label>
+        <label class="provider-option">
+          <input type="radio" name="provider" value="groq">
+          <span class="radio-ui" aria-hidden="true"></span>
+          <span class="provider-copy">
+            <strong>Groq</strong>
+            <small>Gratis. Texto y visión rápida con Qwen 3.8.</small>
+          </span>
+        </label>
+        <label class="provider-option">
+          <input type="radio" name="provider" value="openrouter">
+          <span class="radio-ui" aria-hidden="true"></span>
+          <span class="provider-copy">
+            <strong>OpenRouter</strong>
+            <small>Modelos gratuitos con visión. Necesita una clave gratuita.</small>
           </span>
         </label>
       </div>
@@ -368,11 +384,63 @@
       <p class="form-status" id="gemini-status" role="status" aria-live="polite"></p>
     </div>
 
+    <div class="card settings-card" id="groq-panel">
+      <div class="panel-head">
+        <div class="panel-icon groq" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H12L13 2Z"/>
+          </svg>
+        </div>
+        <div class="panel-title">
+          <h3>Groq</h3>
+          <p>Rápido y gratis con tu propia clave.</p>
+        </div>
+        <span class="status-dot" id="groq-dot" aria-hidden="true"></span>
+      </div>
+      <label class="input-label" for="groq-key">Clave API de Groq</label>
+      <div class="key-wrap">
+        <input id="groq-key" type="password" placeholder="gsk_…" autocomplete="off" spellcheck="false" aria-describedby="groq-help">
+        <button class="text-btn" id="toggle-groq-key" type="button" aria-label="Mostrar clave">Mostrar</button>
+      </div>
+      <p class="panel-note" id="groq-help">Usa Qwen 3.8 con visión para texto y pantalla. Se guarda solo en este navegador y se envía solo a Groq. El plan gratuito tiene límites diarios.</p>
+      <div class="inline-actions">
+        <button class="primary-btn small" id="save-groq" type="button">Guardar y probar</button>
+        <a class="link-btn" href="https://console.groq.com/keys" target="_blank" rel="noopener noreferrer">Conseguir clave gratis ↗</a>
+      </div>
+      <p class="form-status" id="groq-status" role="status" aria-live="polite"></p>
+    </div>
+
+    <div class="card settings-card" id="openrouter-panel">
+      <div class="panel-head">
+        <div class="panel-icon openrouter" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M8.5 18H12a4 4 0 0 0 4-4V8.5"/>
+          </svg>
+        </div>
+        <div class="panel-title">
+          <h3>OpenRouter</h3>
+          <p>Modelos gratuitos con visión y una sola clave.</p>
+        </div>
+        <span class="status-dot" id="openrouter-dot" aria-hidden="true"></span>
+      </div>
+      <label class="input-label" for="openrouter-key">Clave API de OpenRouter</label>
+      <div class="key-wrap">
+        <input id="openrouter-key" type="password" placeholder="sk-or-…" autocomplete="off" spellcheck="false" aria-describedby="openrouter-help">
+        <button class="text-btn" id="toggle-openrouter-key" type="button" aria-label="Mostrar clave">Mostrar</button>
+      </div>
+      <p class="panel-note" id="openrouter-help">Usa modelos gratuitos con visión de OpenRouter. Se guarda solo en este navegador y se envía solo a OpenRouter. Los modelos gratis tienen límite diario y pueden cambiar.</p>
+      <div class="inline-actions">
+        <button class="primary-btn small" id="save-openrouter" type="button">Guardar y probar</button>
+        <a class="link-btn" href="https://openrouter.ai/settings/keys" target="_blank" rel="noopener noreferrer">Conseguir clave gratis ↗</a>
+      </div>
+      <p class="form-status" id="openrouter-status" role="status" aria-live="polite"></p>
+    </div>
+
     <div class="privacy-note">
       <strong>Privacidad y datos</strong>
-      <p>Los precios vienen de la API pública de Binance. Tu clave de Gemini se guarda en el almacenamiento local de la extensión y solo se envía a Google. Con la IA local, el análisis no sale de tu equipo. Al leer la pantalla, la captura solo se envía a Google si usas Gemini; nunca se guarda en la caché. El registro de señales para medir aciertos se guarda solo en este navegador.</p>
+      <p>Los precios vienen de la API pública de Binance. Tus claves de Gemini, Groq y OpenRouter se guardan en el almacenamiento local de la extensión y solo se envían a su proveedor. Con la IA local, el análisis no sale de tu equipo. Al analizar o leer la pantalla, los datos solo se envían al proveedor del motor elegido; las capturas nunca se guardan en la caché. El registro de señales para medir aciertos se guarda solo en este navegador.</p>
     </div>
-    <p class="version-line">Pulso AI 1.2.0</p>
+    <p class="version-line">Pulso AI 1.3.0</p>
   </section>
 </div>
 <script type="module" src="popup.js"></script>

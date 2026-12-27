@@ -3,11 +3,13 @@ import { TIMEFRAMES } from './market.js';
 const SETTINGS_KEY = 'pulso.settings.v1';
 const CACHE_KEY = 'pulso.cache.v1';
 const SIGNALS_KEY = 'pulso.signals.v1';
-const PROVIDERS = ['auto', 'local', 'gemini'];
+const PROVIDERS = ['auto', 'local', 'gemini', 'groq', 'openrouter'];
 
 export const DEFAULT_SETTINGS = {
   provider: 'auto',
   apiKey: '',
+  groqApiKey: '',
+  openRouterApiKey: '',
   symbol: 'BTC',
   timeframe: '1h',
 };
@@ -52,6 +54,8 @@ export function sanitizeSettings(input) {
   return {
     provider: PROVIDERS.includes(merged.provider) ? merged.provider : DEFAULT_SETTINGS.provider,
     apiKey: typeof merged.apiKey === 'string' ? merged.apiKey.trim() : '',
+    groqApiKey: typeof merged.groqApiKey === 'string' ? merged.groqApiKey.trim() : '',
+    openRouterApiKey: typeof merged.openRouterApiKey === 'string' ? merged.openRouterApiKey.trim() : '',
     symbol: typeof merged.symbol === 'string' && merged.symbol.trim()
       ? merged.symbol.trim().slice(0, 20)
       : DEFAULT_SETTINGS.symbol,

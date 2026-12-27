@@ -1,5 +1,5 @@
 /**
- * Integración de IA: Gemini Nano local (Prompt API de Chrome) y Google Gemini.
+ * Integración de IA: Gemini Nano local, Google Gemini, Groq y OpenRouter.
  */
 
 export const DEFAULT_HORIZONS = {
@@ -101,6 +101,16 @@ export class AIError extends Error {
 }
 
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta';
+const GROQ_BASE = 'https://api.groq.com/openai/v1';
+const OPENROUTER_BASE = 'https://openrouter.ai/api/v1';
+export const GROQ_MODEL = 'qwen/qwen3.8-27b';
+export const OPENROUTER_FALLBACK_MODELS = [
+  'nvidia/nemotron-3.5-super-vl:free',
+  'google/gemma-4-31b-it:free',
+  'google/gemma-4-26b-a4b-it:free',
+  'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+  'particle-ai/particle-1:free',
+];
 const GEMINI_FALLBACK_MODELS = [
   'gemini-3.8-flash',
   'gemini-flash-latest',
@@ -798,4 +808,405 @@ export async function analyzeScreenWithGemini(image, apiKey, { model, fetchImpl 
   }
 
   throw lastError || new AIError('Ningún modelo de Gemini respondió. Intenta de nuevo más tarde.', 'NO_MODEL');
+}
+
+/* ------------------------------------------------------------------ */
+/* Groq y OpenRouter (API compatible con OpenAI)                       */
+/* ------------------------------------------------------------------ */
+
+function cloudHttpError(providerName, status, payload) {
+  const apiMessage = String(payload?.error?.message || payload?.message || '');
+  const rawCode = payload?.error?.code ?? payload?.error?.type ?? '';
+  const combined = `${apiMessage} ${rawCode}`.toLowerCase();
+  const keyProblem = /(invalid api key|api key not valid|invalid_api_key|incorrect api key|unauthorized|authentication|no auth|missing.*key)/.test(combined);
+  const modelGone = status === 404
+    || /(model.*not found|does not exist|decommissioned|not a valid model|model_not_found|no endpoints found)/.test(combined);
+
+  let message;
+  let code = 'CLOUD_HTTP';
+  let modelNotFound = false;
+  if (status === 401 || status === 403 || (status === 400 && keyProblem)) {
+    message = `La clave de ${providerName} no es válida. Revísala en Ajustes.`;
+    code = 'CLOUD_AUTH';
+  } else if (status === 402) {
+    message = `${providerName} no tiene saldo o créditos para este modelo. Prueba con un modelo gratuito o revisa tu cuenta.`;
+    code = 'CLOUD_BILLING';
+  } else if (status === 429) {
+    message = `Se agotó la cuota de ${providerName} por ahora. Espera un momento o cambia de motor en Ajustes.`;
+    code = 'CLOUD_RATE_LIMIT';
+  } else if (modelGone) {
+    message = `El modelo de ${providerName} no está disponible. Intenta de nuevo más tarde o cambia de motor.`;
+    code = 'CLOUD_MODEL';
+    modelNotFound = true;
+  } else if (status === 413) {
+    message = `La solicitud es demasiado grande para ${providerName}. Prueba con una captura más pequeña.`;
+    code = 'CLOUD_BAD_REQUEST';
+  } else if (status >= 500) {
+    message = `${providerName} no está disponible en este momento. Intenta de nuevo en unos minutos.`;
+    code = 'CLOUD_HTTP';
+  } else if (status === 400) {
+    message = `${providerName} rechazó la solicitud (400). Intenta de nuevo. Si sigue, prueba otro motor en Ajustes.`;
+    code = 'CLOUD_BAD_REQUEST';
+  } else {
+    message = `${providerName} respondió con un error (${status}). Intenta de nuevo.`;
+    code = 'CLOUD_HTTP';
+  }
+  return new AIError(message, code, { status, modelNotFound, apiMessage });
+}
+
+function openRouterPayloadError(payload) {
+  const rawCode = String(payload?.error?.code ?? payload?.error?.type ?? '');
+  const numeric = Number(rawCode);
+  if (Number.isFinite(numeric) && numeric >= 400) return numeric;
+  if (/rate|too many/i.test(rawCode)) return 429;
+  if (/auth|key|unauthorized/i.test(rawCode)) return 401;
+  return 502;
+}
+
+async function cloudRequest(url, {
+  apiKey,
+  method = 'GET',
+  body,
+  fetchImpl = fetch,
+  timeoutMs = 60000,
+  providerName = 'IA',
+  extraHeaders = {},
+} = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetchImpl(url, {
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+        ...extraHeaders,
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: controller.signal,
+      cache: 'no-store',
+    });
+    let payload = null;
+    try {
+      payload = await response.json();
+    } catch {
+      payload = null;
+    }
+    if (!response.ok) throw cloudHttpError(providerName, response.status, payload);
+    if (payload?.error) throw cloudHttpError(providerName, openRouterPayloadError(payload), payload);
+    return payload;
+  } catch (error) {
+    if (error instanceof AIError) throw error;
+    if (error?.name === 'AbortError') {
+      throw new AIError(`${providerName} tardó demasiado en responder. Intenta de nuevo.`, 'TIMEOUT');
+    }
+    throw new AIError(`No se pudo conectar con ${providerName}. Revisa tu conexión a internet.`, 'NETWORK');
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function extractChatCompletion(payload, providerName) {
+  const choice = payload?.choices?.[0];
+  const content = choice?.message?.content;
+  let text = '';
+  if (typeof content === 'string') {
+    text = content;
+  } else if (Array.isArray(content)) {
+    text = content
+      .map((part) => (typeof part === 'string' ? part : (typeof part?.text === 'string' ? part.text : '')))
+      .join('');
+  }
+
+  if (!text.trim()) {
+    if (choice?.finish_reason === 'content_filter') {
+      throw new AIError(`${providerName} bloqueó la respuesta por sus políticas de seguridad. Intenta de nuevo.`, 'CLOUD_BLOCKED');
+    }
+    if (choice?.finish_reason === 'length') {
+      throw new AIError(`La respuesta de ${providerName} quedó incompleta. Intenta de nuevo.`, 'CLOUD_TRUNCATED');
+    }
+    if (payload?.error) {
+      throw cloudHttpError(providerName, openRouterPayloadError(payload), payload);
+    }
+    throw new AIError(`${providerName} no devolvió texto. Intenta de nuevo.`, 'CLOUD_EMPTY');
+  }
+  return { text, finishReason: choice?.finish_reason || '' };
+}
+
+async function callCloudAnalysis({
+  kind,
+  providerName,
+  baseUrl,
+  model,
+  apiKey,
+  snapshot,
+  timeframe,
+  image,
+  fetchImpl,
+}) {
+  const isScreen = Boolean(image);
+  let messages;
+  if (isScreen) {
+    messages = [
+      { role: 'system', content: SCREEN_SYSTEM_PROMPT },
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: buildScreenPrompt() },
+          { type: 'image_url', image_url: { url: `data:${image.mimeType || 'image/jpeg'};base64,${image.base64}` } },
+        ],
+      },
+    ];
+  } else {
+    messages = [
+      { role: 'system', content: SYSTEM_PROMPT },
+      { role: 'user', content: buildSignalPrompt(snapshot) },
+    ];
+  }
+
+  const body = {
+    model,
+    messages,
+    temperature: isScreen ? 0.2 : 0.25,
+    ...(kind === 'groq'
+      ? { max_completion_tokens: 4096, response_format: { type: 'json_object' } }
+      : { max_tokens: 4096 }),
+  };
+
+  const payload = await cloudRequest(`${baseUrl}/chat/completions`, {
+    apiKey,
+    method: 'POST',
+    body,
+    fetchImpl,
+    timeoutMs: isScreen ? 90000 : 60000,
+    providerName,
+    extraHeaders: kind === 'openrouter'
+      ? { 'HTTP-Referer': 'https://github.com/flufyy-ao-909/pulso-ai', 'X-OpenRouter-Title': 'Pulso AI' }
+      : {},
+  });
+
+  const { text, finishReason } = extractChatCompletion(payload, providerName);
+  const parse = isScreen
+    ? (value) => parseScreenAnalysisResponse(value)
+    : (value) => parseAnalysisResponse(value, timeframe);
+  if (finishReason === 'length') {
+    try {
+      return parse(text);
+    } catch {
+      throw new AIError(`La respuesta de ${providerName} quedó incompleta. Intenta de nuevo.`, 'CLOUD_TRUNCATED');
+    }
+  }
+  return parse(text);
+}
+
+/* Groq ------------------------------------------------------------- */
+
+export async function listGroqModels(apiKey, { fetchImpl = fetch } = {}) {
+  const key = String(apiKey ?? '').trim();
+  if (!key) throw new AIError('Escribe una clave de Groq.', 'NO_KEY');
+  const payload = await cloudRequest(`${GROQ_BASE}/models`, {
+    apiKey: key,
+    fetchImpl,
+    timeoutMs: 25000,
+    providerName: 'Groq',
+  });
+  return Array.isArray(payload?.data) ? payload.data : [];
+}
+
+export async function testGroqConnection(apiKey, { fetchImpl = fetch } = {}) {
+  await listGroqModels(apiKey, { fetchImpl });
+  return { ok: true, model: GROQ_MODEL };
+}
+
+export async function analyzeWithGroq(snapshot, apiKey, {
+  timeframe = snapshot?.intervalo || '1h',
+  model = GROQ_MODEL,
+  fetchImpl = fetch,
+} = {}) {
+  const key = String(apiKey ?? '').trim();
+  if (!key) throw new AIError('Añade tu clave de Groq en Ajustes para usar este motor.', 'NO_KEY');
+  const chosen = String(model || GROQ_MODEL).trim() || GROQ_MODEL;
+  try {
+    const analysis = await callCloudAnalysis({
+      kind: 'groq',
+      providerName: 'Groq',
+      baseUrl: GROQ_BASE,
+      model: chosen,
+      apiKey: key,
+      snapshot,
+      timeframe,
+      fetchImpl,
+    });
+    return { analysis, modelName: chosen, provider: { kind: 'groq', model: chosen } };
+  } catch (error) {
+    if (error instanceof AIError) throw error;
+    throw new AIError('Groq no pudo completar el análisis. Intenta de nuevo.', 'CLOUD_HTTP');
+  }
+}
+
+export async function analyzeScreenWithGroq(image, apiKey, { model = GROQ_MODEL, fetchImpl = fetch } = {}) {
+  const key = String(apiKey ?? '').trim();
+  if (!key) throw new AIError('Añade tu clave de Groq en Ajustes para leer la pantalla.', 'NO_KEY');
+  if (!image || typeof image.base64 !== 'string' || !image.base64 || !image.mimeType) {
+    throw new AIError('No se pudo preparar la captura de pantalla.', 'SCREEN_IMAGE');
+  }
+  const chosen = String(model || GROQ_MODEL).trim() || GROQ_MODEL;
+  try {
+    const analysis = await callCloudAnalysis({
+      kind: 'groq',
+      providerName: 'Groq',
+      baseUrl: GROQ_BASE,
+      model: chosen,
+      apiKey: key,
+      image,
+      fetchImpl,
+    });
+    return { analysis, modelName: chosen, provider: { kind: 'groq', model: chosen } };
+  } catch (error) {
+    if (error instanceof AIError) throw error;
+    throw new AIError('Groq no pudo leer la pantalla. Intenta de nuevo.', 'CLOUD_HTTP');
+  }
+}
+
+/* OpenRouter ------------------------------------------------------- */
+
+async function fetchOpenRouterModels(fetchImpl = fetch, timeoutMs = 20000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetchImpl(`${OPENROUTER_BASE}/models`, {
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+      cache: 'no-store',
+    });
+    if (!response.ok) return [];
+    const payload = await response.json();
+    return Array.isArray(payload?.data) ? payload.data : [];
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Elige modelos gratuitos con visión de OpenRouter, en orden de preferencia.
+ * Si la lista no trae modelos compatibles, usa la lista de respaldo.
+ */
+export function pickOpenRouterModels(models, limit = 3) {
+  const list = Array.isArray(models) ? models : [];
+  const ids = [];
+  for (const model of list) {
+    const id = typeof model === 'string' ? model : model?.id;
+    if (typeof id !== 'string' || !id.endsWith(':free')) continue;
+    const inputs = model?.architecture?.input_modalities;
+    if (Array.isArray(inputs) && !inputs.includes('image')) continue;
+    const outputs = model?.architecture?.output_modalities;
+    if (Array.isArray(outputs) && outputs.length && !outputs.includes('text')) continue;
+    ids.push(id);
+  }
+  const rank = (id) => {
+    const idx = OPENROUTER_FALLBACK_MODELS.indexOf(id);
+    return idx === -1 ? 999 : idx;
+  };
+  const ordered = [...new Set(ids)].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+  const chosen = ordered.slice(0, Math.max(1, limit));
+  return chosen.length ? chosen : OPENROUTER_FALLBACK_MODELS.slice(0, Math.max(1, limit));
+}
+
+export async function testOpenRouterConnection(apiKey, { fetchImpl = fetch } = {}) {
+  const key = String(apiKey ?? '').trim();
+  if (!key) throw new AIError('Escribe una clave de OpenRouter.', 'NO_KEY');
+  await cloudRequest(`${OPENROUTER_BASE}/key`, {
+    apiKey: key,
+    fetchImpl,
+    timeoutMs: 25000,
+    providerName: 'OpenRouter',
+  });
+  const models = await fetchOpenRouterModels(fetchImpl);
+  const model = pickOpenRouterModels(models, 1)[0];
+  return { ok: true, model };
+}
+
+async function analyzeWithOpenRouterCore({
+  snapshot,
+  timeframe,
+  image,
+  apiKey,
+  model,
+  fetchImpl,
+  failureMessage,
+}) {
+  const key = String(apiKey ?? '').trim();
+  const models = await fetchOpenRouterModels(fetchImpl);
+  const candidates = typeof model === 'string' && model.trim()
+    ? [model.trim().replace(/^models\//, ''), ...pickOpenRouterModels(models, 3)]
+    : pickOpenRouterModels(models, 3);
+  const unique = [...new Set(candidates.filter(Boolean))].slice(0, 3);
+  let lastError = null;
+
+  for (const candidate of unique) {
+    try {
+      const analysis = await callCloudAnalysis({
+        kind: 'openrouter',
+        providerName: 'OpenRouter',
+        baseUrl: OPENROUTER_BASE,
+        model: candidate,
+        apiKey: key,
+        snapshot,
+        timeframe,
+        image,
+        fetchImpl,
+      });
+      return { analysis, modelName: candidate, provider: { kind: 'openrouter', model: candidate } };
+    } catch (error) {
+      lastError = error;
+      if (error instanceof AIError && error.modelNotFound) continue;
+      throw error instanceof AIError ? error : new AIError(failureMessage, 'CLOUD_HTTP');
+    }
+  }
+
+  throw lastError || new AIError('Ningún modelo gratuito de OpenRouter respondió. Intenta de nuevo más tarde.', 'CLOUD_MODEL');
+}
+
+export async function analyzeWithOpenRouter(snapshot, apiKey, {
+  timeframe = snapshot?.intervalo || '1h',
+  model,
+  fetchImpl = fetch,
+} = {}) {
+  const key = String(apiKey ?? '').trim();
+  if (!key) throw new AIError('Añade tu clave de OpenRouter en Ajustes para usar este motor.', 'NO_KEY');
+  try {
+    return await analyzeWithOpenRouterCore({
+      snapshot,
+      timeframe,
+      apiKey: key,
+      model,
+      fetchImpl,
+      failureMessage: 'OpenRouter no pudo completar el análisis. Intenta de nuevo.',
+    });
+  } catch (error) {
+    if (error instanceof AIError) throw error;
+    throw new AIError('OpenRouter no pudo completar el análisis. Intenta de nuevo.', 'CLOUD_HTTP');
+  }
+}
+
+export async function analyzeScreenWithOpenRouter(image, apiKey, { model, fetchImpl = fetch } = {}) {
+  const key = String(apiKey ?? '').trim();
+  if (!key) throw new AIError('Añade tu clave de OpenRouter en Ajustes para leer la pantalla.', 'NO_KEY');
+  if (!image || typeof image.base64 !== 'string' || !image.base64 || !image.mimeType) {
+    throw new AIError('No se pudo preparar la captura de pantalla.', 'SCREEN_IMAGE');
+  }
+  try {
+    return await analyzeWithOpenRouterCore({
+      image,
+      apiKey: key,
+      model,
+      fetchImpl,
+      failureMessage: 'OpenRouter no pudo leer la pantalla. Intenta de nuevo.',
+    });
+  } catch (error) {
+    if (error instanceof AIError) throw error;
+    throw new AIError('OpenRouter no pudo leer la pantalla. Intenta de nuevo.', 'CLOUD_HTTP');
+  }
 }

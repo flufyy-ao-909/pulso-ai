@@ -562,6 +562,8 @@ html.preview .app {
 .panel-icon { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; flex: none; }
 .panel-icon.local { background: rgba(60, 230, 176, 0.1); color: var(--accent); }
 .panel-icon.gemini { background: rgba(109, 183, 255, 0.1); color: var(--blue); }
+.panel-icon.groq { background: rgba(245, 185, 66, 0.12); color: var(--hold); }
+.panel-icon.openrouter { background: rgba(178, 140, 255, 0.12); color: #b99cff; }
 .panel-title { flex: 1; min-width: 0; }
 .panel-title h3 { margin: 0; font-size: 12.5px; font-weight: 700; }
 .panel-title p { margin: 2px 0 0; font-size: 10px; color: var(--muted); }
