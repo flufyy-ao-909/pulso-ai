@@ -1,0 +1,1224 @@
+import { getSettings, saveSettings, readCache, writeCache } from './src/storage.js';
+import {
+  TIME_LABELS,
+  normalizeSymbol,
+  detectQuote,
+  pairParts,
+  fetchMarketData,
+  buildMarketSnapshot,
+  priceDecimals,
+  MarketError,
+} from './src/market.js';
+import { summarizeIndicators } from './src/indicators.js';
+import {
+  getLocalAIStatus,
+  prepareLocalAI,
+  analyzeWithLocal,
+  analyzeWithGemini,
+  testGeminiConnection,
+  AIError,
+} from './src/ai.js';
+
+const CACHE_TTL_MS = 120000;
+const RING_CIRCUMFERENCE = 2 * Math.PI * 24;
+const isExtensionContext = typeof chrome !== 'undefined' && Boolean(chrome.runtime && chrome.runtime.id);
+
+const $ = (id) => document.getElementById(id);
+
+const els = {
+  app: $('app'),
+  enginePill: $('engine-pill'),
+  engineDot: $('engine-dot'),
+  engineLabel: $('engine-label'),
+  openSettingsBtn: $('open-settings'),
+  viewMain: $('view-main'),
+  viewSettings: $('view-settings'),
+  analyzeForm: $('analyze-form'),
+  assetInput: $('asset-input'),
+  quoteSuffix: $('quote-suffix'),
+  chips: [...document.querySelectorAll('.chip')],
+  segBtns: [...document.querySelectorAll('.seg-btn')],
+  analyzeBtn: $('analyze-btn'),
+  analyzeBtnLabel: $('analyze-btn-label'),
+  analyzeSpinner: $('analyze-spinner'),
+  analyzeIcon: $('analyze-icon'),
+  onboarding: $('onboarding'),
+  loading: $('loading'),
+  loadingStage: $('loading-stage'),
+  loadingProgress: $('loading-progress'),
+  loadingProgressBar: $('loading-progress-bar'),
+  errorBox: $('error-box'),
+  errorTitle: $('error-title'),
+  errorMessage: $('error-message'),
+  errorRetry: $('error-retry'),
+  errorSettings: $('error-settings'),
+  result: $('result'),
+  resPair: $('res-pair'),
+  resTimeframe: $('res-timeframe'),
+  resPrice: $('res-price'),
+  resQuote: $('res-quote'),
+  resChange: $('res-change'),
+  resSparkline: $('res-sparkline'),
+  resCandleInfo: $('res-candle-info'),
+  resDataTime: $('res-data-time'),
+  signalCard: $('signal-card'),
+  resSignalIcon: $('res-signal-icon'),
+  resSignal: $('res-signal'),
+  resSignalSub: $('res-signal-sub'),
+  confidenceRingWrap: $('confidence-ring-wrap'),
+  resConfidenceRing: $('res-confidence-ring'),
+  resConfidence: $('res-confidence'),
+  resSummary: $('res-summary'),
+  resProvider: $('res-provider'),
+  resHorizon: $('res-horizon'),
+  resRr: $('res-rr'),
+  planGrid: $('plan-grid'),
+  planEmpty: $('plan-empty'),
+  planNote: $('plan-note'),
+  resEntry: $('res-entry'),
+  resTarget: $('res-target'),
+  resStop: $('res-stop'),
+  resEntryDist: $('res-entry-dist'),
+  resTargetDist: $('res-target-dist'),
+  resStopDist: $('res-stop-dist'),
+  reasonsCard: $('reasons-card'),
+  resReasons: $('res-reasons'),
+  risksCard: $('risks-card'),
+  resRisks: $('res-risks'),
+  resTech: $('res-tech'),
+  resTechNote: $('res-tech-note'),
+  resCacheNote: $('res-cache-note'),
+  closeSettings: $('close-settings'),
+  providerInputs: [...document.querySelectorAll('input[name="provider"]')],
+  localDot: $('local-dot'),
+  localStatusText: $('local-status-text'),
+  localProgress: $('local-progress'),
+  localProgressBar: $('local-progress-bar'),
+  prepareLocal: $('prepare-local'),
+  localNote: $('local-note'),
+  geminiDot: $('gemini-dot'),
+  geminiKey: $('gemini-key'),
+  toggleKey: $('toggle-key'),
+  saveGemini: $('save-gemini'),
+  geminiStatus: $('gemini-status'),
+};
+
+const state = {
+  settings: { provider: 'auto', apiKey: '', symbol: 'BTC', timeframe: '1h' },
+  timeframe: '1h',
+  localStatus: 'unavailable',
+  busy: false,
+  preparingLocal: false,
+  localProgress: null,
+  localError: '',
+  testingGemini: false,
+  view: 'main',
+  panel: 'none',
+  lastResult: null,
+  settingsDirty: false,
+  preview: !isExtensionContext,
+};
+
+const ICONS = {
+  sparkles: '<path d="M12 3.5 13.9 9l5.6 2-5.6 2-1.9 5.5L10.1 13 4.5 11l5.6-2L12 3.5Z"/><path d="M19 3v3M17.5 4.5h3"/>',
+  chip: '<rect x="6" y="6" width="12" height="12" rx="2.5"/><path d="M9 2.5v3M15 2.5v3M9 18.5v3M15 18.5v3M2.5 9h3M2.5 15h3M18.5 9h3M18.5 15h3"/>',
+  key: '<circle cx="8" cy="15" r="4"/><path d="m11 12 8-8M15 8l3 3M18 5l2 2"/>',
+  arrowUp: '<path d="M12 19V5M6 11l6-6 6 6"/>',
+  arrowDown: '<path d="M12 5v14M6 13l6 6 6-6"/>',
+  minus: '<path d="M5 12h14"/>',
+  check: '<path d="m5 12 4.5 4.5L19 7"/>',
+};
+
+const SIGNAL_META = {
+  COMPRAR: { label: 'COMPRAR', sub: 'Sesgo alcista', cls: 'is-buy', icon: 'arrowUp' },
+  VENDER: { label: 'VENDER', sub: 'Sesgo bajista', cls: 'is-sell', icon: 'arrowDown' },
+  ESPERAR: { label: 'ESPERAR', sub: 'Sin señal clara', cls: 'is-hold', icon: 'minus' },
+};
+
+function icon(name, size = 18, strokeWidth = 2) {
+  const span = document.createElement('span');
+  span.setAttribute('aria-hidden', 'true');
+  span.style.display = 'inline-grid';
+  span.style.placeItems = 'center';
+  span.innerHTML = `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="${strokeWidth}" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ''}</svg>`;
+  return span;
+}
+
+function createEl(tag, className = '', text = null) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== null) node.textContent = text;
+  return node;
+}
+
+function yieldToPaint() {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+/* ------------------------------------------------------------------ */
+/* Formato                                                             */
+/* ------------------------------------------------------------------ */
+
+function formatPriceLocal(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
+  const maxDigits = Math.max(2, priceDecimals(value));
+  return new Intl.NumberFormat('es-ES', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: maxDigits,
+  }).format(value);
+}
+
+function formatPercent(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
+  const body = new Intl.NumberFormat('es-ES', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(Math.abs(value));
+  const sign = value < 0 ? '−' : '+';
+  return `${sign}${body} %`;
+}
+
+function formatIndicator(value, digits = 1) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
+  const abs = Math.abs(value);
+  if (abs >= 1000) return new Intl.NumberFormat('es-ES', { maximumFractionDigits: 0 }).format(value);
+  if (abs > 0 && abs < 0.01) return new Intl.NumberFormat('es-ES', { maximumSignificantDigits: 2 }).format(value);
+  return new Intl.NumberFormat('es-ES', {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  }).format(value);
+}
+
+function formatRatio(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
+  return new Intl.NumberFormat('es-ES', {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 2,
+  }).format(value);
+}
+
+function formatDate(timestamp) {
+  if (!Number.isFinite(timestamp)) return '—';
+  try {
+    return new Intl.DateTimeFormat('es-ES', {
+      day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit',
+    }).format(new Date(timestamp));
+  } catch {
+    return '—';
+  }
+}
+
+function relativeAge(timestamp) {
+  const minutes = Math.max(0, Math.round((Date.now() - Number(timestamp || 0)) / 60000));
+  if (minutes < 1) return 'hace unos segundos';
+  if (minutes === 1) return 'hace 1 min';
+  return `hace ${minutes} min`;
+}
+
+function providerDisplay(provider) {
+  if (!provider) return 'IA';
+  if (provider.kind === 'local') return 'IA local · Gemini Nano';
+  return `Google Gemini · ${provider.model || 'modelo automático'}`;
+}
+
+/* ------------------------------------------------------------------ */
+/* Formulario y estado                                                 */
+/* ------------------------------------------------------------------ */
+
+function updateQuoteSuffix() {
+  const compact = els.assetInput.value.trim().toUpperCase().replace(/[\s/_-]+/g, '');
+  if (!/^[A-Z0-9]{2,20}$/.test(compact)) {
+    els.quoteSuffix.hidden = true;
+    return;
+  }
+  els.quoteSuffix.hidden = Boolean(detectQuote(compact));
+}
+
+function updateChipActive() {
+  let base = null;
+  try {
+    base = pairParts(normalizeSymbol(els.assetInput.value)).base;
+  } catch {
+    base = null;
+  }
+  els.chips.forEach((chip) => {
+    const active = chip.dataset.asset === base;
+    chip.classList.toggle('is-active', active);
+    chip.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+}
+
+function syncTimeframeButtons() {
+  els.segBtns.forEach((button) => {
+    const active = button.dataset.tf === state.timeframe;
+    button.classList.toggle('is-active', active);
+    button.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+}
+
+function applySettingsToForm() {
+  state.timeframe = state.settings.timeframe;
+  els.assetInput.value = state.settings.symbol || 'BTC';
+  els.providerInputs.forEach((input) => { input.checked = input.value === state.settings.provider; });
+  els.geminiKey.value = state.settings.apiKey || '';
+  syncTimeframeButtons();
+  updateQuoteSuffix();
+  updateChipActive();
+}
+
+function updateHeaderEngine() {
+  const { provider, apiKey } = state.settings;
+  const local = state.localStatus;
+  let label = 'Configurar IA';
+  let tone = 'is-off';
+
+  if (provider === 'local') {
+    if (local === 'available') { label = 'IA local'; tone = 'is-local'; }
+    else if (local === 'downloadable' || local === 'downloading') { label = 'IA local'; tone = 'is-off'; }
+    else { label = 'Sin motor'; tone = 'is-off'; }
+  } else if (provider === 'gemini') {
+    if (apiKey) { label = 'Gemini'; tone = 'is-cloud'; }
+  } else if (local === 'available') {
+    label = 'IA local'; tone = 'is-local';
+  } else if (apiKey) {
+    label = 'Gemini'; tone = 'is-cloud';
+  }
+
+  els.engineLabel.textContent = label;
+  els.engineDot.className = `engine-dot ${tone}`;
+  els.enginePill.title = 'Cambiar motor de IA';
+}
+
+function setBusy(busy) {
+  state.busy = busy;
+  els.analyzeBtn.disabled = busy;
+  els.openSettingsBtn.disabled = busy;
+  els.enginePill.disabled = busy;
+  els.assetInput.disabled = busy;
+  els.chips.forEach((chip) => { chip.disabled = busy; });
+  els.segBtns.forEach((button) => { button.disabled = busy; });
+  els.analyzeBtnLabel.textContent = busy ? 'Analizando…' : 'Analizar con IA';
+  els.analyzeSpinner.hidden = !busy;
+  els.analyzeIcon.hidden = busy;
+}
+
+function setMainPanel(panel) {
+  state.panel = panel;
+  const panels = {
+    onboarding: els.onboarding,
+    loading: els.loading,
+    error: els.errorBox,
+    result: els.result,
+  };
+  Object.entries(panels).forEach(([name, node]) => {
+    node.hidden = name !== panel;
+  });
+}
+
+function setStage(text, progress = null) {
+  els.loadingStage.textContent = text;
+  if (typeof progress === 'number' && Number.isFinite(progress)) {
+    const pct = Math.round(Math.min(1, Math.max(0, progress)) * 100);
+    els.loadingProgress.hidden = false;
+    els.loadingProgressBar.style.width = `${pct}%`;
+  } else {
+    els.loadingProgress.hidden = true;
+    els.loadingProgressBar.style.width = '0%';
+  }
+}
+
+function normalizeError(error) {
+  if (error instanceof AIError) {
+    const titles = {
+      NO_KEY: 'Falta la clave de Gemini',
+      NO_MODEL: 'Sin modelos disponibles',
+      LOCAL_UNAVAILABLE: 'IA local no disponible',
+      LOCAL_ACTIVATION: 'Pulsa el botón para continuar',
+      LOCAL_CONTEXT: 'Contexto insuficiente',
+      GEMINI_KEY_INVALID: 'Clave de Gemini no válida',
+      GEMINI_BAD_REQUEST: 'Solicitud rechazada por Gemini',
+      GEMINI_HTTP_401: 'Clave de Gemini rechazada',
+      GEMINI_HTTP_403: 'Clave de Gemini rechazada',
+      GEMINI_HTTP_429: 'Límite de Gemini alcanzado',
+      GEMINI_BLOCKED: 'Respuesta bloqueada',
+      GEMINI_TRUNCATED: 'Respuesta incompleta',
+      GEMINI_EMPTY: 'Respuesta vacía',
+      PARSE_ERROR: 'Respuesta de IA no válida',
+      TIMEOUT: 'Tiempo de espera agotado',
+      NETWORK: 'Sin conexión',
+      ABORTED: 'Análisis cancelado',
+    };
+    return { title: titles[error.code] || 'La IA no pudo completar el análisis', message: error.message };
+  }
+  if (error instanceof MarketError) {
+    return { title: 'No se pudieron obtener los datos', message: error.message };
+  }
+  return {
+    title: 'Algo salió mal',
+    message: error?.message ? String(error.message) : 'Ocurrió un error inesperado. Intenta de nuevo.',
+  };
+}
+
+function showError(error) {
+  const info = normalizeError(error);
+  els.errorTitle.textContent = info.title;
+  els.errorMessage.textContent = info.message;
+  els.errorSettings.hidden = !(error instanceof AIError);
+  setMainPanel('error');
+}
+
+/* ------------------------------------------------------------------ */
+/* Selección del motor de IA                                           */
+/* ------------------------------------------------------------------ */
+
+async function refreshLocalStatus() {
+  state.localStatus = await getLocalAIStatus();
+  return state.localStatus;
+}
+
+/**
+ * Devuelve {kind:'local'} | {kind:'gemini', apiKey} | null.
+ * En modo manual puede iniciar la descarga del modelo local.
+ */
+async function resolveProvider({ manual }) {
+  const provider = state.settings.provider;
+  const key = state.settings.apiKey;
+  let local = state.localStatus;
+
+  if (manual) {
+    local = await getLocalAIStatus();
+    state.localStatus = local;
+    updateHeaderEngine();
+  }
+
+  const canPrepare = local === 'downloadable' || local === 'downloading';
+  let kind = null;
+
+  if (provider === 'local') {
+    if (local === 'unavailable') {
+      if (!manual) return null;
+      throw new AIError('La IA local no está disponible en este navegador. Cambia a Google Gemini en Ajustes.', 'LOCAL_UNAVAILABLE');
+    }
+    if (!manual && local !== 'available') return null;
+    kind = 'local';
+  } else if (provider === 'gemini') {
+    if (!key) {
+      if (!manual) return null;
+      throw new AIError('Añade tu clave de Gemini en Ajustes para usar este motor.', 'NO_KEY');
+    }
+    kind = 'gemini';
+  } else {
+    if (local === 'available') kind = 'local';
+    else if (key) kind = 'gemini';
+    else if (manual && canPrepare) kind = 'local';
+    else return null;
+  }
+
+  if (kind === 'local' && local !== 'available' && manual) {
+    setStage('Preparando la IA local…', 0);
+    await yieldToPaint();
+    await prepareLocalAI({
+      onProgress: (progress) => {
+        if (progress >= 0.999) setStage('Preparando el análisis…', null);
+        else setStage(`Descargando el modelo local… ${Math.round(progress * 100)} %`, progress);
+      },
+    });
+    state.localStatus = 'available';
+    updateHeaderEngine();
+    await yieldToPaint();
+  }
+
+  return kind === 'local' ? { kind: 'local' } : { kind: 'gemini', apiKey: key };
+}
+
+/* ------------------------------------------------------------------ */
+/* Onboarding                                                          */
+/* ------------------------------------------------------------------ */
+
+function actionButton(label, iconName, onClick, variant = 'primary') {
+  const button = createEl('button', variant === 'primary' ? 'primary-btn' : 'ghost-btn', label);
+  button.type = 'button';
+  if (iconName) button.prepend(icon(iconName, 16, 2));
+  button.addEventListener('click', onClick);
+  return button;
+}
+
+function actionLink(label) {
+  const link = createEl('a', 'link-btn', label);
+  link.href = 'https://aistudio.google.com/app/apikey';
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  return link;
+}
+
+function makeOnboarding({ tone = '', iconName = 'sparkles', title, text, features = [], actions = [], note = '' }) {
+  els.onboarding.replaceChildren();
+  const iconBox = createEl('div', `onb-icon ${tone}`.trim());
+  iconBox.append(icon(iconName, 21, 2));
+  els.onboarding.append(iconBox);
+  els.onboarding.append(createEl('h2', '', title));
+  els.onboarding.append(createEl('p', '', text));
+
+  if (features.length) {
+    const row = createEl('div', 'onb-features');
+    features.forEach((feature) => {
+      const chip = createEl('span', 'onb-feature');
+      chip.append(icon('check', 10, 2.6), document.createTextNode(feature));
+      row.append(chip);
+    });
+    els.onboarding.append(row);
+  }
+
+  if (actions.length) {
+    const row = createEl('div', 'onb-actions');
+    actions.forEach((action) => row.append(action));
+    els.onboarding.append(row);
+  }
+
+  if (note) els.onboarding.append(createEl('p', 'onb-note', note));
+}
+
+function renderOnboarding() {
+  const { provider, apiKey } = state.settings;
+  const local = state.localStatus;
+  const hasKey = Boolean(apiKey);
+
+  if (provider === 'local' && local === 'unavailable') {
+    makeOnboarding({
+      tone: 'warn',
+      iconName: 'chip',
+      title: 'La IA local no está disponible',
+      text: 'Este navegador no puede ejecutar Gemini Nano. Puedes usar Google Gemini con una clave gratuita y seguir analizando el mercado.',
+      actions: [
+        actionButton('Usar Google Gemini', 'sparkles', () => openSettings({ focusGemini: true, selectProvider: 'gemini' })),
+      ],
+      note: 'La IA local requiere Chrome de escritorio reciente con hardware compatible.',
+    });
+    return;
+  }
+
+  if (provider === 'gemini' && !hasKey) {
+    makeOnboarding({
+      tone: 'cloud',
+      iconName: 'key',
+      title: 'Conecta Google Gemini',
+      text: 'Añade tu clave gratuita de Google AI Studio. Pulso AI envía solo un resumen numérico del mercado, sin datos personales.',
+      actions: [
+        actionButton('Abrir ajustes', 'key', () => openSettings({ focusGemini: true })),
+        actionLink('Conseguir clave gratis ↗'),
+      ],
+      note: 'La clave se guarda solo en este navegador.',
+    });
+    return;
+  }
+
+  if ((provider === 'auto' || provider === 'local')
+    && (local === 'downloadable' || local === 'downloading')
+    && !(provider === 'auto' && hasKey)) {
+    const downloading = local === 'downloading';
+    makeOnboarding({
+      iconName: 'chip',
+      title: downloading ? 'El modelo local se está descargando' : 'Activa tu analista con IA, sin claves',
+      text: downloading
+        ? 'La IA local de Chrome se está preparando. Pulsa el botón para continuar cuando termine la descarga.'
+        : 'Usa Gemini Nano, la IA local de Chrome. Analiza el mercado en tu equipo, sin cuentas ni claves de API. La primera vez se descarga el modelo.',
+      features: ['Gratis', 'Privado', 'En tu equipo'],
+      actions: [
+        actionButton(downloading ? 'Continuar preparación' : 'Preparar IA local', 'sparkles', () => runAnalysis({ manual: true })),
+        actionButton('Usar Google Gemini', null, () => openSettings({ focusGemini: true, selectProvider: 'gemini' }), 'ghost'),
+      ],
+      note: 'La descarga se hace una sola vez. Requiere Chrome de escritorio reciente con hardware compatible.',
+    });
+    return;
+  }
+
+  if (provider === 'auto' && hasKey) {
+    makeOnboarding({
+      tone: 'cloud',
+      iconName: 'sparkles',
+      title: 'Todo listo para analizar',
+      text: 'Pulsa «Analizar con IA» para obtener una señal con Google Gemini.',
+      actions: [actionButton('Analizar ahora', 'sparkles', () => runAnalysis({ manual: true }))],
+    });
+    return;
+  }
+
+  makeOnboarding({
+    tone: 'cloud',
+    iconName: 'sparkles',
+    title: 'Activa tu analista de IA',
+    text: 'La IA local no está disponible en este navegador. Conecta una clave gratuita de Google Gemini y empieza en menos de un minuto.',
+    actions: [
+      actionButton('Conectar Gemini', 'key', () => openSettings({ focusGemini: true, selectProvider: 'gemini' })),
+      actionLink('Conseguir clave gratis ↗'),
+    ],
+    note: 'Solo necesitas una clave gratuita de Google AI Studio.',
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* Análisis                                                            */
+/* ------------------------------------------------------------------ */
+
+function buildDisplayResult(market, aiResult) {
+  return {
+    version: 1,
+    symbol: market.symbol,
+    pair: market.pair,
+    baseAsset: market.baseAsset,
+    quoteAsset: market.quoteAsset,
+    timeframe: market.timeframe,
+    price: market.price,
+    change24hPct: market.change24hPct,
+    high24h: market.high24h,
+    low24h: market.low24h,
+    sparkline: market.sparkline,
+    indicators: market.indicators,
+    closedCandles: market.closedCount,
+    analysis: aiResult.analysis,
+    provider: {
+      kind: aiResult.provider.kind,
+      model: aiResult.provider.model || aiResult.modelName || '',
+    },
+    analyzedAt: Date.now(),
+    fetchedAt: market.fetchedAt,
+  };
+}
+
+function isCacheFresh(cache, providerKind, symbol, timeframe) {
+  return Boolean(cache)
+    && cache.symbol === symbol
+    && cache.timeframe === timeframe
+    && cache.provider?.kind === providerKind
+    && Date.now() - Number(cache.analyzedAt || 0) < CACHE_TTL_MS;
+}
+
+async function runAnalysis({ manual = true } = {}) {
+  if (state.busy) return;
+  const rawInput = els.assetInput.value.trim() || state.settings.symbol || 'BTC';
+  let symbol;
+  try {
+    symbol = normalizeSymbol(rawInput);
+  } catch (error) {
+    showError(error);
+    return;
+  }
+
+  setBusy(true);
+  setMainPanel('loading');
+  setStage('Preparando el análisis…', null);
+
+  try {
+    const provider = await resolveProvider({ manual });
+    if (!provider) {
+      state.lastResult = null;
+      renderOnboarding();
+      setMainPanel('onboarding');
+      return;
+    }
+
+    if (manual) {
+      state.settings.symbol = rawInput;
+      try {
+        await saveSettings({ symbol: rawInput, timeframe: state.timeframe });
+      } catch (error) {
+        console.warn('[Pulso AI] no se pudo guardar el activo', error);
+      }
+    } else {
+      const cache = await readCache();
+      if (isCacheFresh(cache, provider.kind, symbol, state.timeframe)) {
+        state.lastResult = cache;
+        showResult(cache, { fromCache: true });
+        return;
+      }
+    }
+
+    setStage('Obteniendo datos de Binance…', null);
+    await yieldToPaint();
+    const market = await fetchMarketData(symbol, state.timeframe);
+
+    setStage('Calculando indicadores técnicos…', null);
+    await yieldToPaint();
+    const snapshot = buildMarketSnapshot(market);
+
+    let aiResult;
+    if (provider.kind === 'local') {
+      setStage('Consultando la IA local…', null);
+      await yieldToPaint();
+      aiResult = await analyzeWithLocal(snapshot, {
+        timeframe: state.timeframe,
+        onProgress: (progress) => {
+          if (progress >= 0.999) setStage('Analizando con la IA local…', null);
+          else setStage(`Descargando el modelo local… ${Math.round(progress * 100)} %`, progress);
+        },
+      });
+    } else {
+      setStage('Consultando a Google Gemini…', null);
+      await yieldToPaint();
+      aiResult = await analyzeWithGemini(snapshot, provider.apiKey, { timeframe: state.timeframe });
+    }
+
+    const result = buildDisplayResult(market, aiResult);
+    state.lastResult = result;
+    updateHeaderEngine();
+    showResult(result, { fromCache: false });
+    try {
+      await writeCache(result);
+    } catch (error) {
+      console.warn('[Pulso AI] no se pudo guardar la caché', error);
+    }
+  } catch (error) {
+    console.error('[Pulso AI]', error);
+    showError(error);
+  } finally {
+    setBusy(false);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Resultado                                                           */
+/* ------------------------------------------------------------------ */
+
+function renderSparkline(values, isUp) {
+  els.resSparkline.replaceChildren();
+  els.resSparkline.className = `sparkline${isUp ? '' : ' is-down'}`;
+  const clean = (Array.isArray(values) ? values : []).filter((value) => typeof value === 'number' && Number.isFinite(value));
+  if (clean.length < 2) return;
+
+  const W = 360;
+  const H = 96;
+  const padTop = 8;
+  const padBottom = 10;
+  const min = Math.min(...clean);
+  const max = Math.max(...clean);
+  const span = max - min || 1;
+
+  const points = clean.map((value, index) => [
+    (index / (clean.length - 1)) * W,
+    padTop + (1 - (value - min) / span) * (H - padTop - padBottom),
+  ]);
+
+  const line = points
+    .map(([x, y], index) => `${index === 0 ? 'M' : 'L'}${x.toFixed(2)},${y.toFixed(2)}`)
+    .join(' ');
+  const area = `${line} L${W},${H} L0,${H} Z`;
+  const ns = 'http://www.w3.org/2000/svg';
+
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  svg.setAttribute('preserveAspectRatio', 'none');
+
+  const defs = document.createElementNS(ns, 'defs');
+  const gradient = document.createElementNS(ns, 'linearGradient');
+  gradient.setAttribute('id', 'spark-gradient');
+  gradient.setAttribute('x1', '0');
+  gradient.setAttribute('y1', '0');
+  gradient.setAttribute('x2', '0');
+  gradient.setAttribute('y2', '1');
+  const stopTop = document.createElementNS(ns, 'stop');
+  stopTop.setAttribute('offset', '0%');
+  stopTop.setAttribute('class', 'spark-stop-top');
+  const stopBottom = document.createElementNS(ns, 'stop');
+  stopBottom.setAttribute('offset', '100%');
+  stopBottom.setAttribute('class', 'spark-stop-bottom');
+  gradient.append(stopTop, stopBottom);
+  defs.append(gradient);
+  svg.append(defs);
+
+  [1 / 3, 2 / 3].forEach((ratio) => {
+    const grid = document.createElementNS(ns, 'line');
+    grid.setAttribute('x1', '0');
+    grid.setAttribute('x2', String(W));
+    grid.setAttribute('y1', (H * ratio).toFixed(1));
+    grid.setAttribute('y2', (H * ratio).toFixed(1));
+    grid.setAttribute('class', 'spark-grid');
+    svg.append(grid);
+  });
+
+  const areaPath = document.createElementNS(ns, 'path');
+  areaPath.setAttribute('d', area);
+  areaPath.setAttribute('class', 'spark-area');
+  const linePath = document.createElementNS(ns, 'path');
+  linePath.setAttribute('d', line);
+  linePath.setAttribute('class', 'spark-line');
+
+  const dot = document.createElementNS(ns, 'circle');
+  dot.setAttribute('cx', points[points.length - 1][0].toFixed(2));
+  dot.setAttribute('cy', points[points.length - 1][1].toFixed(2));
+  dot.setAttribute('r', '3.2');
+  dot.setAttribute('class', 'spark-dot');
+
+  svg.append(areaPath, linePath, dot);
+  els.resSparkline.append(svg);
+}
+
+function createTechItem(label, value, detail, tone = 'neutral') {
+  const item = createEl('div', `tech-item tone-${tone}`);
+  item.append(
+    createEl('span', 'tech-label', label),
+    createEl('strong', 'tech-value', value),
+    createEl('small', '', detail),
+  );
+  return item;
+}
+
+function renderTech(indicators, closedCandles) {
+  const summary = summarizeIndicators(indicators);
+  const histogram = summary.macd.value;
+  let histogramText = 'Sin datos';
+  if (typeof histogram === 'number' && Number.isFinite(histogram)) {
+    const digits = Math.abs(histogram) >= 100 ? 0 : Math.abs(histogram) >= 1 ? 2 : 4;
+    histogramText = `Hist. ${histogram >= 0 ? '+' : '−'}${formatIndicator(Math.abs(histogram), digits)}`;
+  }
+
+  els.resTech.replaceChildren(
+    createTechItem('RSI 14', formatIndicator(summary.rsi.value, 1), summary.rsi.zone, summary.rsi.tone),
+    createTechItem('MACD', summary.macd.bias, histogramText, summary.macd.tone),
+    createTechItem('Tendencia', summary.trend.label, 'EMA 20/50/200', summary.trend.tone),
+    createTechItem('ADX 14', formatIndicator(summary.adx.value, 1), summary.adx.label, summary.adx.tone),
+  );
+
+  const count = Number(closedCandles);
+  els.resTechNote.textContent = Number.isFinite(count) && count > 0
+    ? `Calculado con ${count} velas cerradas`
+    : 'Calculado con velas cerradas';
+}
+
+function distancePercent(level, price) {
+  if (!(price > 0) || typeof level !== 'number' || !Number.isFinite(level)) return '';
+  return formatPercent(((level - price) / price) * 100);
+}
+
+function setPlanValue(node, value) {
+  const text = formatPriceLocal(value);
+  node.textContent = text;
+  node.title = text;
+}
+
+function showResult(result, { fromCache = false } = {}) {
+  const analysis = result.analysis;
+  const meta = SIGNAL_META[analysis.signal] || SIGNAL_META.ESPERAR;
+
+  els.resPair.textContent = result.pair;
+  els.resTimeframe.textContent = TIME_LABELS[result.timeframe] || result.timeframe;
+  els.resPrice.textContent = formatPriceLocal(result.price);
+  els.resQuote.textContent = result.quoteAsset;
+
+  const change = Number(result.change24hPct) || 0;
+  els.resChange.textContent = formatPercent(change);
+  els.resChange.className = `change-pill ${change > 0 ? 'is-up' : change < 0 ? 'is-down' : 'is-flat'}`;
+
+  const spark = (result.sparkline || []).filter((value) => typeof value === 'number' && Number.isFinite(value));
+  const sparkUp = spark.length > 1 ? spark[spark.length - 1] >= spark[0] : change >= 0;
+  renderSparkline(spark, sparkUp);
+
+  const closedCount = result.closedCandles ?? result.indicators?.closedCandles;
+  els.resCandleInfo.textContent = closedCount
+    ? `${closedCount} velas cerradas`
+    : 'Velas cerradas';
+  els.resDataTime.textContent = `Datos: ${formatDate(result.fetchedAt || result.analyzedAt)}`;
+
+  els.signalCard.className = `card signal-card ${meta.cls}`;
+  els.resSignal.textContent = meta.label;
+  els.resSignalSub.textContent = meta.sub;
+  els.resSignalIcon.replaceChildren(icon(meta.icon, 17, 2.5));
+  els.resConfidence.textContent = `${analysis.confidence}%`;
+  els.resConfidenceRing.style.strokeDashoffset = String(RING_CIRCUMFERENCE * (1 - analysis.confidence / 100));
+  els.confidenceRingWrap.setAttribute('aria-label', `Confianza ${analysis.confidence} %`);
+  els.resSummary.textContent = analysis.summary;
+  els.resProvider.textContent = providerDisplay(result.provider);
+  els.resHorizon.textContent = `Horizonte: ${analysis.horizon}`;
+
+  const plan = analysis.plan;
+  const hasPlan = Boolean(plan)
+    && [plan.entry, plan.target, plan.stopLoss].every((value) => typeof value === 'number' && Number.isFinite(value));
+
+  els.planGrid.hidden = !hasPlan;
+  els.planEmpty.hidden = hasPlan;
+  els.resRr.hidden = !hasPlan;
+  els.planNote.hidden = true;
+
+  if (hasPlan) {
+    setPlanValue(els.resEntry, plan.entry);
+    setPlanValue(els.resTarget, plan.target);
+    setPlanValue(els.resStop, plan.stopLoss);
+    els.resEntryDist.textContent = distancePercent(plan.entry, result.price);
+    els.resTargetDist.textContent = distancePercent(plan.target, result.price);
+    els.resStopDist.textContent = distancePercent(plan.stopLoss, result.price);
+    els.resRr.textContent = `R:B 1:${formatRatio(plan.riskReward)}`;
+    els.planNote.hidden = false;
+    els.planNote.textContent = analysis.signal === 'VENDER'
+      ? 'Niveles para un sesgo bajista: venta en corto o salida. Objetivo por debajo de la entrada y stop por encima.'
+      : 'Niveles para una entrada alcista. Objetivo por encima de la entrada y stop por debajo.';
+  } else {
+    els.planEmpty.textContent = analysis.signal === 'ESPERAR'
+      ? 'La IA recomienda esperar. No hay un plan de entrada claro con estos datos.'
+      : 'La IA no propuso niveles coherentes para este plan. Revisa la señal y vuelve a analizar.';
+  }
+
+  const reasons = Array.isArray(analysis.reasons) ? analysis.reasons : [];
+  els.resReasons.replaceChildren(...reasons.map((reason) => createEl('li', '', reason)));
+  els.reasonsCard.hidden = reasons.length === 0;
+
+  const risks = Array.isArray(analysis.risks) ? analysis.risks : [];
+  els.resRisks.replaceChildren(...risks.map((risk) => createEl('li', '', risk)));
+  els.risksCard.hidden = risks.length === 0;
+
+  renderTech(result.indicators, closedCount);
+
+  els.resCacheNote.hidden = !fromCache;
+  els.resCacheNote.textContent = fromCache
+    ? `Resultado guardado ${relativeAge(result.analyzedAt)}. Pulsa «Analizar con IA» para actualizarlo.`
+    : '';
+
+  setMainPanel('result');
+}
+
+/* ------------------------------------------------------------------ */
+/* Ajustes                                                             */
+/* ------------------------------------------------------------------ */
+
+function setGeminiStatus(message, tone = '') {
+  els.geminiStatus.textContent = message || '';
+  els.geminiStatus.className = `form-status${tone ? ` ${tone}` : ''}`;
+}
+
+function updateGeminiIndicators() {
+  const hasKey = Boolean(state.settings.apiKey);
+  els.geminiDot.className = `status-dot ${hasKey ? 'is-cloud' : 'is-off'}`;
+}
+
+function updateSettingsBusyControls() {
+  const locked = state.preparingLocal || state.testingGemini;
+  els.closeSettings.disabled = locked;
+  els.providerInputs.forEach((input) => { input.disabled = locked; });
+  els.saveGemini.disabled = state.testingGemini || state.preparingLocal;
+  els.saveGemini.textContent = state.testingGemini ? 'Probando…' : 'Guardar y probar';
+  els.toggleKey.disabled = locked;
+  els.geminiKey.disabled = locked;
+}
+
+function renderLocalPanel() {
+  const status = state.localStatus;
+  const toneMap = { available: 'is-ok', downloadable: 'is-warn', downloading: 'is-warn', unavailable: 'is-off' };
+  els.localDot.className = `status-dot ${toneMap[status] || 'is-off'}`;
+  els.localNote.className = 'panel-note';
+  els.localStatusText.style.color = '';
+
+  if (state.localError) {
+    els.localStatusText.textContent = state.localError;
+    els.localStatusText.style.color = '#ff9ba5';
+  }
+
+  if (status === 'available') {
+    if (!state.localError) els.localStatusText.textContent = 'Lista para analizar en este equipo.';
+    els.prepareLocal.hidden = true;
+    els.localProgress.hidden = true;
+    els.localProgressBar.style.width = '0%';
+    els.localNote.textContent = 'La IA local está lista. El análisis se ejecuta en tu equipo.';
+  } else if (status === 'downloadable' || status === 'downloading') {
+    if (!state.localError) {
+      els.localStatusText.textContent = status === 'downloading'
+        ? 'El modelo se está descargando. Pulsa para continuar.'
+        : 'Disponible para descargar. Se prepara una sola vez.';
+    }
+    els.prepareLocal.hidden = false;
+    els.prepareLocal.disabled = state.preparingLocal;
+    els.prepareLocal.textContent = state.preparingLocal
+      ? (state.localProgress !== null ? `Preparando IA local… ${Math.round(state.localProgress * 100)} %` : 'Preparando IA local…')
+      : (status === 'downloading' ? 'Continuar descarga' : 'Preparar IA local');
+    if (state.preparingLocal && state.localProgress !== null) {
+      els.localProgress.hidden = false;
+      els.localProgressBar.style.width = `${Math.round(state.localProgress * 100)}%`;
+    } else {
+      els.localProgress.hidden = true;
+      els.localProgressBar.style.width = '0%';
+    }
+    els.localNote.textContent = 'Disponible en Chrome de escritorio reciente con hardware compatible. La descarga del modelo se hace una sola vez.';
+  } else {
+    if (!state.localError) els.localStatusText.textContent = 'No disponible en este navegador.';
+    els.prepareLocal.hidden = true;
+    els.localProgress.hidden = true;
+    els.localProgressBar.style.width = '0%';
+    els.localNote.textContent = 'Necesitas Chrome de escritorio reciente con hardware compatible (16 GB de RAM o más). También puedes usar Google Gemini.';
+  }
+
+  updateSettingsBusyControls();
+}
+
+function renderSettingsState() {
+  els.providerInputs.forEach((input) => { input.checked = input.value === state.settings.provider; });
+  els.geminiKey.value = state.settings.apiKey || '';
+  els.geminiKey.type = 'password';
+  els.toggleKey.textContent = 'Mostrar';
+  els.toggleKey.setAttribute('aria-label', 'Mostrar clave');
+  setGeminiStatus('');
+  updateGeminiIndicators();
+  renderLocalPanel();
+}
+
+async function openSettings({ focusGemini = false, selectProvider = null } = {}) {
+  if (state.busy || state.preparingLocal || state.testingGemini) return;
+
+  if (selectProvider && ['auto', 'local', 'gemini'].includes(selectProvider) && state.settings.provider !== selectProvider) {
+    state.settings.provider = selectProvider;
+    state.settingsDirty = true;
+    try {
+      state.settings = await saveSettings({ provider: selectProvider });
+    } catch (error) {
+      console.warn('[Pulso AI] no se pudo guardar el motor', error);
+    }
+    updateHeaderEngine();
+  }
+
+  state.view = 'settings';
+  renderSettingsState();
+  els.viewMain.hidden = true;
+  els.viewSettings.hidden = false;
+  els.app.scrollTop = 0;
+
+  if (focusGemini) {
+    setTimeout(() => {
+      try {
+        els.geminiKey.focus();
+      } catch {
+        // Sin foco disponible.
+      }
+    }, 60);
+  }
+
+  state.localStatus = await getLocalAIStatus();
+  if (state.view === 'settings' && !state.preparingLocal) renderLocalPanel();
+}
+
+async function closeSettings() {
+  if (state.preparingLocal || state.testingGemini) return;
+  state.view = 'main';
+  els.viewSettings.hidden = true;
+  els.viewMain.hidden = false;
+  els.app.scrollTop = 0;
+  state.localError = '';
+  await refreshLocalStatus();
+  updateHeaderEngine();
+
+  if (state.settingsDirty) {
+    state.settingsDirty = false;
+    state.lastResult = null;
+    await autoStart();
+  } else if (state.panel === 'onboarding') {
+    renderOnboarding();
+  }
+}
+
+async function handleProviderChange(value) {
+  if (!['auto', 'local', 'gemini'].includes(value)) return;
+  if (state.settings.provider === value) return;
+  state.settings.provider = value;
+  state.settingsDirty = true;
+  try {
+    state.settings = await saveSettings({ provider: value });
+  } catch (error) {
+    console.warn('[Pulso AI] no se pudo guardar el motor', error);
+  }
+  updateHeaderEngine();
+  updateGeminiIndicators();
+  setGeminiStatus('');
+}
+
+async function handlePrepareLocal() {
+  if (state.preparingLocal) return;
+  state.preparingLocal = true;
+  state.localProgress = 0;
+  state.localError = '';
+  renderLocalPanel();
+
+  try {
+    await prepareLocalAI({
+      onProgress: (progress) => {
+        state.localProgress = progress;
+        if (state.view === 'settings') {
+          els.localProgress.hidden = false;
+          els.localProgressBar.style.width = `${Math.round(progress * 100)}%`;
+          els.prepareLocal.textContent = progress >= 0.999
+            ? 'Terminando preparación…'
+            : `Preparando IA local… ${Math.round(progress * 100)} %`;
+        }
+      },
+    });
+    state.localStatus = await getLocalAIStatus();
+    if (state.localStatus !== 'available') state.localStatus = 'available';
+    state.localProgress = null;
+    state.settingsDirty = true;
+    updateHeaderEngine();
+  } catch (error) {
+    console.error('[Pulso AI] preparar IA local', error);
+    state.localError = normalizeError(error).message;
+    state.localStatus = await getLocalAIStatus();
+    state.localProgress = null;
+  } finally {
+    state.preparingLocal = false;
+    if (state.view === 'settings') renderLocalPanel();
+  }
+}
+
+async function handleSaveGemini() {
+  if (state.testingGemini || state.preparingLocal) return;
+  const rawKey = els.geminiKey.value.trim();
+
+  if (!rawKey) {
+    const hadKey = Boolean(state.settings.apiKey);
+    state.settings.apiKey = '';
+    try {
+      state.settings = await saveSettings({ apiKey: '' });
+    } catch (error) {
+      console.warn('[Pulso AI] no se pudo borrar la clave', error);
+    }
+    if (hadKey) state.settingsDirty = true;
+    updateGeminiIndicators();
+    updateHeaderEngine();
+    if (hadKey) {
+      setGeminiStatus('Clave eliminada de este navegador.', '');
+    } else {
+      setGeminiStatus(
+        state.settings.provider === 'gemini'
+          ? 'Escribe una clave para usar Google Gemini.'
+          : 'Escribe una clave de Gemini.',
+        'is-error',
+      );
+    }
+    return;
+  }
+
+  state.testingGemini = true;
+  updateSettingsBusyControls();
+  setGeminiStatus('Probando conexión con Google…', '');
+
+  try {
+    const { model } = await testGeminiConnection(rawKey);
+    state.settings.apiKey = rawKey;
+    try {
+      state.settings = await saveSettings({ apiKey: rawKey });
+    } catch (error) {
+      console.warn('[Pulso AI] no se pudo guardar la clave', error);
+    }
+    state.settingsDirty = true;
+    updateGeminiIndicators();
+    updateHeaderEngine();
+    setGeminiStatus(`Conexión correcta. Modelo: ${model}.`, 'is-ok');
+  } catch (error) {
+    console.error('[Pulso AI] probar Gemini', error);
+    setGeminiStatus(normalizeError(error).message, 'is-error');
+  } finally {
+    state.testingGemini = false;
+    if (state.view === 'settings') updateSettingsBusyControls();
+  }
+}
+
+function toggleKeyVisibility() {
+  const show = els.geminiKey.type === 'password';
+  els.geminiKey.type = show ? 'text' : 'password';
+  els.toggleKey.textContent = show ? 'Ocultar' : 'Mostrar';
+  els.toggleKey.setAttribute('aria-label', show ? 'Ocultar clave' : 'Mostrar clave');
+}
+
+/* ------------------------------------------------------------------ */
+/* Arranque                                                            */
+/* ------------------------------------------------------------------ */
+
+async function autoStart() {
+  if (state.busy) return;
+  await refreshLocalStatus();
+  updateHeaderEngine();
+
+  let provider = null;
+  try {
+    provider = await resolveProvider({ manual: false });
+  } catch (error) {
+    showError(error);
+    return;
+  }
+
+  if (!provider) {
+    renderOnboarding();
+    setMainPanel('onboarding');
+    return;
+  }
+  await runAnalysis({ manual: false });
+}
+
+function bindEvents() {
+  els.analyzeForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    runAnalysis({ manual: true });
+  });
+
+  els.assetInput.addEventListener('input', () => {
+    updateQuoteSuffix();
+    updateChipActive();
+  });
+
+  els.chips.forEach((chip) => {
+    chip.addEventListener('click', () => {
+      if (state.busy) return;
+      els.assetInput.value = chip.dataset.asset;
+      updateQuoteSuffix();
+      updateChipActive();
+      runAnalysis({ manual: true });
+    });
+  });
+
+  els.segBtns.forEach((button) => {
+    button.addEventListener('click', async () => {
+      if (state.busy || state.timeframe === button.dataset.tf) return;
+      state.timeframe = button.dataset.tf;
+      state.settings.timeframe = state.timeframe;
+      syncTimeframeButtons();
+      try {
+        state.settings = await saveSettings({ timeframe: state.timeframe });
+      } catch (error) {
+        console.warn('[Pulso AI] no se pudo guardar la temporalidad', error);
+      }
+      if (!els.result.hidden && state.view === 'main') runAnalysis({ manual: true });
+    });
+  });
+
+  els.openSettingsBtn.addEventListener('click', () => openSettings());
+  els.enginePill.addEventListener('click', () => openSettings());
+  els.closeSettings.addEventListener('click', closeSettings);
+
+  els.providerInputs.forEach((input) => {
+    input.addEventListener('change', () => {
+      if (input.checked) handleProviderChange(input.value);
+    });
+  });
+
+  els.prepareLocal.addEventListener('click', handlePrepareLocal);
+  els.saveGemini.addEventListener('click', handleSaveGemini);
+  els.toggleKey.addEventListener('click', toggleKeyVisibility);
+  els.geminiKey.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      handleSaveGemini();
+    }
+  });
+
+  els.errorRetry.addEventListener('click', () => runAnalysis({ manual: true }));
+  els.errorSettings.addEventListener('click', () => openSettings());
+}
+
+async function init() {
+  if (state.preview) document.documentElement.classList.add('preview');
+  try {
+    state.settings = await getSettings();
+  } catch (error) {
+    console.warn('[Pulso AI] no se pudieron leer los ajustes', error);
+  }
+  applySettingsToForm();
+  bindEvents();
+  updateGeminiIndicators();
+  updateHeaderEngine();
+  renderLocalPanel();
+  await autoStart();
+}
+
+init();

@@ -1,0 +1,543 @@
+/**
+ * Integración de IA: Gemini Nano local (Prompt API de Chrome) y Google Gemini.
+ */
+
+export const DEFAULT_HORIZONS = {
+  '15m': 'Intradía (unas horas)',
+  '1h': '1 a 3 días',
+  '4h': '3 a 10 días',
+  '1d': '2 a 6 semanas',
+};
+
+export const SYSTEM_PROMPT = `Eres el motor de análisis técnico de Pulso AI. Analizas datos de mercado cripto y generas una señal probabilística, no una garantía. Responde en español y SOLO con un objeto JSON válido, sin markdown ni texto adicional, con esta forma exacta:
+{"senal":"COMPRAR|VENDER|ESPERAR","confianza":0,"resumen":"","motivos":[""],"plan":{"entrada":0,"objetivo":0,"stop_loss":0},"horizonte":"","riesgos":[""]}
+Reglas:
+1. "senal" debe ser exactamente COMPRAR, VENDER o ESPERAR. COMPRAR = sesgo alcista; VENDER = sesgo bajista; ESPERAR = señales mixtas o poco claras.
+2. "confianza" es un entero de 1 a 99 y debe estar calibrada. No uses 100. Con señales mixtas usa 60 o menos.
+3. "resumen": 1 o 2 frases claras en español que expliquen la decisión sin prometer ganancias.
+4. "motivos": 3 o 4 razones breves y concretas que citen cifras del snapshot (RSI, MACD, EMAs, ADX, volumen, soporte o resistencia).
+5. "plan": niveles numéricos en el precio del par. Si la señal es COMPRAR: stop_loss < entrada < objetivo. Si es VENDER: stop_loss > entrada > objetivo. Si es ESPERAR: entrada, objetivo y stop_loss deben ser 0. La entrada debe estar cerca del precio actual; el stop y el objetivo deben ser coherentes con el ATR y el soporte o resistencia. Busca una relación riesgo/beneficio de al menos 1,5 cuando sea razonable.
+6. "horizonte": duración probable de la idea según el intervalo (por ejemplo "1 a 3 días").
+7. "riesgos": 1 o 2 riesgos concretos que puedan invalidar la idea.
+8. Usa solo el snapshot entregado. No inventes noticias ni datos fundamentales. No des asesoría financiera personalizada ni garantices resultados.
+9. Todos los textos en español. No agregues claves adicionales.`;
+
+export const SIGNAL_JSON_SCHEMA = {
+  type: 'object',
+  properties: {
+    senal: { type: 'string', enum: ['COMPRAR', 'VENDER', 'ESPERAR'] },
+    confianza: { type: 'integer', minimum: 1, maximum: 99 },
+    resumen: { type: 'string' },
+    motivos: { type: 'array', items: { type: 'string' } },
+    plan: {
+      type: 'object',
+      properties: {
+        entrada: { type: 'number' },
+        objetivo: { type: 'number' },
+        stop_loss: { type: 'number' },
+      },
+      required: ['entrada', 'objetivo', 'stop_loss'],
+      additionalProperties: false,
+    },
+    horizonte: { type: 'string' },
+    riesgos: { type: 'array', items: { type: 'string' } },
+  },
+  required: ['senal', 'confianza', 'resumen', 'motivos', 'plan', 'horizonte', 'riesgos'],
+  additionalProperties: false,
+};
+
+export class AIError extends Error {
+  constructor(message, code = 'AI_ERROR', extra = {}) {
+    super(message);
+    this.name = 'AIError';
+    this.code = code;
+    Object.assign(this, extra);
+  }
+}
+
+const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta';
+const GEMINI_FALLBACK_MODELS = [
+  'gemini-3.8-flash',
+  'gemini-flash-latest',
+  'gemini-3-flash-preview',
+  'gemini-2.5-flash',
+  'gemini-2.0-flash',
+];
+const LOCAL_LANGUAGE_OPTIONS = {
+  expectedInputs: [{ type: 'text', languages: ['es'] }],
+  expectedOutputs: [{ type: 'text', languages: ['es'] }],
+};
+
+export function buildSignalPrompt(snapshot) {
+  return `Analiza este snapshot de mercado y genera la señal. Responde solo con el JSON indicado.\n${JSON.stringify(snapshot)}`;
+}
+
+function stripAccents(text) {
+  return String(text ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+}
+
+export function extractJsonObject(text) {
+  if (typeof text !== 'string' || !text.trim()) {
+    throw new AIError('La IA devolvió una respuesta vacía. Intenta de nuevo.', 'PARSE_ERROR');
+  }
+  const cleaned = text.replace(/^\uFEFF/, '').trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+
+  try {
+    const direct = JSON.parse(cleaned);
+    if (direct && typeof direct === 'object' && !Array.isArray(direct)) return direct;
+  } catch {
+    // Se intenta extraer el objeto más abajo.
+  }
+
+  const start = cleaned.indexOf('{');
+  const end = cleaned.lastIndexOf('}');
+  if (start >= 0 && end > start) {
+    try {
+      const parsed = JSON.parse(cleaned.slice(start, end + 1));
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+    } catch {
+      // Error de formato.
+    }
+  }
+  throw new AIError('La IA devolvió una respuesta que no se pudo interpretar. Intenta de nuevo.', 'PARSE_ERROR');
+}
+
+function positiveNumber(value) {
+  if (typeof value === 'number') return Number.isFinite(value) && value > 0 ? value : null;
+  if (typeof value === 'string' && value.trim() !== '') {
+    const number = Number(value.replace(/\s+/g, ''));
+    return Number.isFinite(number) && number > 0 ? number : null;
+  }
+  return null;
+}
+
+function cleanText(value, maxLength = 400) {
+  return String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, maxLength);
+}
+
+function cleanList(value, maxItems, maxLength = 280) {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((item) => cleanText(item, maxLength))
+    .filter(Boolean)
+    .slice(0, maxItems);
+}
+
+function normalizeSignal(raw) {
+  const text = stripAccents(raw).toUpperCase();
+  const buy = /(COMPRAR|COMPRA|BUY|LONG|ALCISTA)/.test(text);
+  const sell = /(VENDER|VENTA|SELL|SHORT|BAJISTA)/.test(text);
+  const hold = /(ESPERAR|ESPERA|HOLD|NEUTRAL|WAIT)/.test(text);
+  if (buy && !sell && !hold) return 'COMPRAR';
+  if (sell && !buy && !hold) return 'VENDER';
+  return 'ESPERAR';
+}
+
+/**
+ * Valida y normaliza la respuesta cruda de la IA.
+ */
+export function normalizeAnalysis(raw, timeframe = '1h') {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new AIError('La IA no devolvió un objeto de análisis válido.', 'PARSE_ERROR');
+  }
+
+  const signal = normalizeSignal(raw.senal ?? raw.signal ?? '');
+  let confidence = Number(raw.confianza ?? raw.confidence ?? 50);
+  if (!Number.isFinite(confidence)) confidence = 50;
+  if (confidence > 0 && confidence <= 1) confidence *= 100;
+  confidence = Math.min(99, Math.max(1, Math.round(confidence)));
+
+  const summary = cleanText(raw.resumen ?? raw.summary, 600) || 'Sin resumen.';
+  const reasons = cleanList(raw.motivos ?? raw.reasons, 5);
+  const risks = cleanList(raw.riesgos ?? raw.risks, 3);
+  const horizon = cleanText(raw.horizonte ?? raw.horizon, 80) || DEFAULT_HORIZONS[timeframe] || 'Variable';
+
+  let plan = null;
+  const rawPlan = raw.plan ?? raw.plan_operativo ?? null;
+  if (signal !== 'ESPERAR' && rawPlan && typeof rawPlan === 'object') {
+    const entry = positiveNumber(rawPlan.entrada ?? rawPlan.entry);
+    const target = positiveNumber(rawPlan.objetivo ?? rawPlan.target ?? rawPlan.take_profit);
+    const stopLoss = positiveNumber(rawPlan.stop_loss ?? rawPlan.stopLoss ?? rawPlan.stop);
+    if (entry !== null && target !== null && stopLoss !== null) {
+      const validDirection = signal === 'COMPRAR'
+        ? stopLoss < entry && target > entry
+        : stopLoss > entry && target < entry;
+      if (validDirection) {
+        const risk = Math.abs(entry - stopLoss);
+        const reward = Math.abs(target - entry);
+        const riskReward = risk > 0 ? reward / risk : null;
+        if (riskReward !== null && riskReward >= 0.2 && riskReward <= 50) {
+          plan = {
+            entry,
+            target,
+            stopLoss,
+            riskReward: Math.round(riskReward * 100) / 100,
+          };
+        }
+      }
+    }
+  }
+
+  return { signal, confidence, summary, reasons, plan, horizon, risks };
+}
+
+export function parseAnalysisResponse(text, timeframe = '1h') {
+  return normalizeAnalysis(extractJsonObject(text), timeframe);
+}
+
+/* ------------------------------------------------------------------ */
+/* IA local (Prompt API de Chrome, Gemini Nano)                        */
+/* ------------------------------------------------------------------ */
+
+export function hasLocalAI() {
+  return typeof globalThis.LanguageModel?.availability === 'function'
+    && typeof globalThis.LanguageModel?.create === 'function';
+}
+
+export function normalizeAvailability(value) {
+  if (value === 'available' || value === 'readily') return 'available';
+  if (value === 'downloadable' || value === 'after-download') return 'downloadable';
+  if (value === 'downloading') return 'downloading';
+  return 'unavailable';
+}
+
+export async function getLocalAIStatus() {
+  if (!hasLocalAI()) return 'unavailable';
+  try {
+    const availability = await globalThis.LanguageModel.availability(LOCAL_LANGUAGE_OPTIONS);
+    return normalizeAvailability(availability);
+  } catch {
+    return 'unavailable';
+  }
+}
+
+function localCreateMonitor(onProgress) {
+  return (monitor) => {
+    if (typeof onProgress !== 'function') return;
+    monitor.addEventListener('downloadprogress', (event) => {
+      const loaded = Number(event?.loaded);
+      if (Number.isFinite(loaded)) onProgress(Math.max(0, Math.min(1, loaded)));
+    });
+  };
+}
+
+async function createLocalSession({ onProgress, signal } = {}) {
+  const LanguageModel = globalThis.LanguageModel;
+  let params = null;
+  try {
+    if (typeof LanguageModel.params === 'function') params = await LanguageModel.params();
+  } catch {
+    params = null;
+  }
+
+  const base = {
+    ...LOCAL_LANGUAGE_OPTIONS,
+    initialPrompts: [{ role: 'system', content: SYSTEM_PROMPT }],
+    signal,
+  };
+  if (typeof onProgress === 'function') base.monitor = localCreateMonitor(onProgress);
+
+  const full = { ...base };
+  if (params && Number.isFinite(params.maxTemperature) && Number.isFinite(params.maxTopK)) {
+    full.temperature = Math.min(0.2, params.maxTemperature);
+    full.topK = Math.min(3, params.maxTopK);
+  } else {
+    full.temperature = 0.2;
+    full.topK = 3;
+  }
+
+  try {
+    return await LanguageModel.create(full);
+  } catch (error) {
+    if (error?.name === 'NotAllowedError' || error?.name === 'AbortError') throw error;
+    const { temperature, topK, ...withoutSampling } = full;
+    try {
+      return await LanguageModel.create(withoutSampling);
+    } catch (error2) {
+      if (error2?.name === 'NotAllowedError' || error2?.name === 'AbortError') throw error2;
+      return await LanguageModel.create({
+        initialPrompts: base.initialPrompts,
+        monitor: base.monitor,
+        signal,
+      });
+    }
+  }
+}
+
+function localError(error, timeoutSignal) {
+  if (error instanceof AIError) return error;
+  const name = error?.name || '';
+  if (name === 'AbortError') {
+    if (timeoutSignal?.aborted) {
+      return new AIError('La IA local tardó demasiado en responder. Intenta de nuevo o usa Google Gemini.', 'TIMEOUT');
+    }
+    return new AIError('Análisis cancelado.', 'ABORTED');
+  }
+  if (name === 'NotAllowedError') {
+    return new AIError('El navegador necesita un clic directo para preparar la IA local. Pulsa el botón otra vez.', 'LOCAL_ACTIVATION');
+  }
+  if (name === 'QuotaExceededError') {
+    return new AIError('El modelo local no tiene contexto suficiente para este análisis. Prueba con Google Gemini.', 'LOCAL_CONTEXT');
+  }
+  if (name === 'NotSupportedError') {
+    return new AIError('La IA local no está disponible en este navegador. Prueba con Google Gemini.', 'LOCAL_UNAVAILABLE');
+  }
+  return new AIError('La IA local no pudo completar el análisis. Intenta de nuevo o usa Google Gemini.', 'LOCAL_ERROR');
+}
+
+/**
+ * Descarga (si hace falta) el modelo local y libera la sesión.
+ * Debe llamarse desde un clic del usuario.
+ */
+export async function prepareLocalAI({ onProgress } = {}) {
+  if (!hasLocalAI()) {
+    throw new AIError('La IA local no está disponible en este navegador. Activa Google Gemini en Ajustes.', 'LOCAL_UNAVAILABLE');
+  }
+  let session = null;
+  try {
+    session = await createLocalSession({ onProgress });
+    return true;
+  } catch (error) {
+    throw localError(error, null);
+  } finally {
+    try {
+      if (session?.destroy) await session.destroy();
+    } catch {
+      // La sesión ya estaba cerrada.
+    }
+  }
+}
+
+export async function analyzeWithLocal(snapshot, { timeframe = snapshot?.intervalo || '1h', onProgress } = {}) {
+  if (!hasLocalAI()) {
+    throw new AIError('La IA local no está disponible en este navegador. Activa Google Gemini en Ajustes.', 'LOCAL_UNAVAILABLE');
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 240000);
+  let session = null;
+
+  try {
+    session = await createLocalSession({ onProgress, signal: controller.signal });
+    const prompt = buildSignalPrompt(snapshot);
+    let text;
+    try {
+      text = await session.prompt(prompt, {
+        responseConstraint: SIGNAL_JSON_SCHEMA,
+        omitResponseConstraintInput: true,
+        signal: controller.signal,
+      });
+    } catch (error) {
+      if (controller.signal.aborted) throw error;
+      if (!['TypeError', 'NotSupportedError', 'QuotaExceededError'].includes(error?.name)) throw error;
+      text = await session.prompt(prompt, { signal: controller.signal });
+    }
+
+    const analysis = parseAnalysisResponse(text, timeframe);
+    return {
+      analysis,
+      modelName: 'Gemini Nano',
+      provider: { kind: 'local', model: 'Gemini Nano' },
+    };
+  } catch (error) {
+    throw localError(error, controller.signal);
+  } finally {
+    clearTimeout(timer);
+    try {
+      if (session?.destroy) await session.destroy();
+    } catch {
+      // La sesión ya estaba cerrada.
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Google Gemini (API REST con clave del usuario)                      */
+/* ------------------------------------------------------------------ */
+
+function geminiHttpError(status, payload) {
+  const apiMessage = String(payload?.error?.message || '');
+  const reason = payload?.error?.details?.find?.((detail) => detail?.reason)?.reason || '';
+  const combined = `${apiMessage} ${reason}`;
+  let message;
+  let code = `GEMINI_HTTP_${status}`;
+  if (status === 400 && /(api key not valid|api_key_invalid|api key expired|api key)/i.test(combined)) {
+    message = 'La clave de Gemini no es válida. Revísala en Ajustes.';
+    code = 'GEMINI_KEY_INVALID';
+  } else if (status === 400) {
+    message = 'Gemini rechazó la solicitud (400). Intenta de nuevo. Si el problema sigue, revisa la clave en Ajustes.';
+    code = 'GEMINI_BAD_REQUEST';
+  } else if (status === 401 || status === 403) {
+    message = 'Google rechazó la clave de Gemini. Comprueba que sea válida y que la API Generative Language esté habilitada.';
+  } else if (status === 429) {
+    message = 'Se agotó la cuota de Gemini por ahora. Espera un momento o usa la IA local.';
+  } else if (status === 404) {
+    message = 'El modelo de Gemini no está disponible con esta clave. Intenta de nuevo más tarde.';
+  } else if (status >= 500) {
+    message = 'Gemini no está disponible en este momento. Intenta de nuevo en unos minutos.';
+  } else {
+    message = `Gemini respondió con un error (${status}). Intenta de nuevo.`;
+  }
+  return new AIError(message, code, {
+    status,
+    modelNotFound: status === 404,
+    apiMessage,
+  });
+}
+
+async function geminiRequest(path, { apiKey, method = 'GET', body, fetchImpl = fetch, timeoutMs = 60000 } = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetchImpl(`${GEMINI_BASE}${path}`, {
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: controller.signal,
+      cache: 'no-store',
+    });
+    let payload = null;
+    try {
+      payload = await response.json();
+    } catch {
+      payload = null;
+    }
+    if (!response.ok) throw geminiHttpError(response.status, payload);
+    return payload;
+  } catch (error) {
+    if (error instanceof AIError) throw error;
+    if (error?.name === 'AbortError') {
+      throw new AIError('Gemini tardó demasiado en responder. Intenta de nuevo.', 'TIMEOUT');
+    }
+    throw new AIError('No se pudo conectar con Gemini. Revisa tu conexión a internet.', 'NETWORK');
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function pickGeminiModel(models) {
+  const names = (Array.isArray(models) ? models : [])
+    .map((model) => (typeof model === 'string' ? model : model?.name))
+    .filter((name) => typeof name === 'string' && name.length > 0)
+    .map((name) => name.replace(/^models\//, ''))
+    .filter((name) => /^gemini/i.test(name));
+  if (!names.length) return null;
+
+  const score = (name) => {
+    let total = 0;
+    const version = /gemini-(\d+(?:\.\d+)?)/.exec(name);
+    if (version) total += parseFloat(version[1]) * 10;
+    if (/flash/.test(name)) total += 100;
+    else if (/pro/.test(name)) total += 25;
+    else total += 10;
+    if (/lite/.test(name)) total -= 45;
+    if (/preview|experimental|\bexp\b/.test(name)) total -= 12;
+    if (/latest/.test(name)) total += 4;
+    if (/thinking/.test(name)) total -= 20;
+    if (/image|audio|tts|live|embedding|native|robotics|computer|deep-research|antigravity|banana/.test(name)) total -= 500;
+    return total;
+  };
+
+  return [...names].sort((a, b) => score(b) - score(a))[0] || null;
+}
+
+export async function listGeminiModels(apiKey, { fetchImpl = fetch } = {}) {
+  const key = String(apiKey ?? '').trim();
+  if (!key) throw new AIError('Escribe una clave de Gemini.', 'NO_KEY');
+  const payload = await geminiRequest('/models?pageSize=1000', { apiKey: key, fetchImpl, timeoutMs: 25000 });
+  return (Array.isArray(payload?.models) ? payload.models : [])
+    .filter((model) => Array.isArray(model?.supportedGenerationMethods)
+      && model.supportedGenerationMethods.includes('generateContent'));
+}
+
+export async function testGeminiConnection(apiKey, { fetchImpl = fetch } = {}) {
+  const models = await listGeminiModels(apiKey, { fetchImpl });
+  const model = pickGeminiModel(models);
+  if (!model) {
+    throw new AIError('La clave funciona, pero no se encontró un modelo de Gemini compatible.', 'NO_MODEL');
+  }
+  return { ok: true, model };
+}
+
+async function callGeminiGenerate({ apiKey, model, snapshot, fetchImpl }) {
+  const body = {
+    systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+    contents: [{ role: 'user', parts: [{ text: buildSignalPrompt(snapshot) }] }],
+    generationConfig: {
+      temperature: 0.25,
+      responseMimeType: 'application/json',
+      maxOutputTokens: 8192,
+    },
+  };
+  const payload = await geminiRequest(`/models/${encodeURIComponent(model)}:generateContent`, {
+    apiKey,
+    method: 'POST',
+    body,
+    fetchImpl,
+    timeoutMs: 60000,
+  });
+
+  const candidate = payload?.candidates?.[0];
+  const parts = candidate?.content?.parts;
+  const text = Array.isArray(parts)
+    ? parts.map((part) => (typeof part?.text === 'string' ? part.text : '')).join('')
+    : '';
+
+  if (!text.trim()) {
+    const blockReason = payload?.promptFeedback?.blockReason;
+    if (blockReason || ['SAFETY', 'PROHIBITED_CONTENT', 'BLOCKLIST'].includes(candidate?.finishReason)) {
+      throw new AIError('Gemini bloqueó la respuesta por sus políticas de seguridad. Intenta de nuevo.', 'GEMINI_BLOCKED');
+    }
+    if (candidate?.finishReason === 'MAX_TOKENS') {
+      throw new AIError('La respuesta de Gemini quedó incompleta. Intenta de nuevo.', 'GEMINI_TRUNCATED');
+    }
+    throw new AIError('Gemini no devolvió texto. Intenta de nuevo.', 'GEMINI_EMPTY');
+  }
+  if (candidate?.finishReason === 'MAX_TOKENS') {
+    // Puede faltar el cierre del JSON; se intenta interpretar igualmente.
+    try {
+      return parseAnalysisResponse(text, snapshot?.intervalo || '1h');
+    } catch {
+      throw new AIError('La respuesta de Gemini quedó incompleta. Intenta de nuevo.', 'GEMINI_TRUNCATED');
+    }
+  }
+  return text;
+}
+
+export async function analyzeWithGemini(snapshot, apiKey, { timeframe = snapshot?.intervalo || '1h', model, fetchImpl = fetch } = {}) {
+  const key = String(apiKey ?? '').trim();
+  if (!key) throw new AIError('Añade tu clave de Gemini en Ajustes para usar este motor.', 'NO_KEY');
+
+  let preferred = typeof model === 'string' && model.trim() ? model.trim().replace(/^models\//, '') : null;
+  if (!preferred) {
+    const models = await listGeminiModels(key, { fetchImpl });
+    preferred = pickGeminiModel(models);
+  }
+
+  const candidates = [...new Set([preferred, ...GEMINI_FALLBACK_MODELS].filter(Boolean))];
+  let lastError = null;
+
+  for (const candidate of candidates) {
+    try {
+      const text = await callGeminiGenerate({ apiKey: key, model: candidate, snapshot, fetchImpl });
+      const analysis = typeof text === 'string' ? parseAnalysisResponse(text, timeframe) : text;
+      return {
+        analysis,
+        modelName: candidate,
+        provider: { kind: 'gemini', model: candidate },
+      };
+    } catch (error) {
+      lastError = error;
+      if (error instanceof AIError && error.modelNotFound) continue;
+      throw error instanceof AIError ? error : new AIError('Gemini no pudo completar el análisis. Intenta de nuevo.', 'GEMINI_ERROR');
+    }
+  }
+
+  throw lastError || new AIError('Ningún modelo de Gemini respondió. Intenta de nuevo más tarde.', 'NO_MODEL');
+}
