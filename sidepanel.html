@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pulso AI · Seguimiento en vivo</title>
+  <link rel="stylesheet" href="sidepanel.css">
+</head>
+<body>
+<div class="panel" id="panel">
+  <header class="top">
+    <div class="brand">
+      <img class="brand-mark" src="icons/icon128.png" alt="" width="34" height="34">
+      <div class="brand-copy">
+        <h1>Pulso AI <span>En vivo</span></h1>
+        <p>Seguimiento de pantalla</p>
+      </div>
+    </div>
+    <span class="engine-chip" title="Motor de IA que analiza la pantalla">
+      <span class="engine-dot is-off" id="monitor-engine-dot"></span>
+      <span id="monitor-engine">Comprobando…</span>
+    </span>
+  </header>
+
+  <main class="content">
+    <section class="card control-card" aria-labelledby="control-title">
+      <div class="card-head">
+        <h2 id="control-title">Vigilar la pantalla</h2>
+        <span class="status-pill is-paused" id="monitor-status">
+          <span class="status-dot"></span>
+          <span id="monitor-status-text">En pausa</span>
+        </span>
+      </div>
+      <p class="copy">Pulso AI mira la pestaña activa cada pocos segundos y te avisa cuando aparece una señal de <strong class="buy-text">COMPRAR</strong> o <strong class="sell-text">VENDER</strong>. Deja este panel abierto mientras miras el gráfico.</p>
+      <p class="setup-note" id="monitor-setup-note" hidden></p>
+
+      <div class="controls">
+        <label class="field-inline" for="monitor-interval">Cada
+          <select id="monitor-interval" aria-label="Intervalo entre análisis">
+            <option value="15">15 s</option>
+            <option value="30" selected>30 s</option>
+            <option value="60">60 s</option>
+          </select>
+        </label>
+        <label class="check-inline" for="monitor-sound">
+          <input type="checkbox" id="monitor-sound" checked>
+          <span>Sonido al avisar</span>
+        </label>
+      </div>
+
+      <button class="primary-btn" id="monitor-toggle" type="button">Iniciar seguimiento</button>
+      <p class="next-line" id="monitor-next">En pausa. Pulsa «Iniciar seguimiento» para empezar.</p>
+      <p class="privacy-line">Solo captura la pestaña activa mientras el seguimiento está activo. Las capturas no se guardan. Cada análisis consume cuota de tu motor.</p>
+      <p class="error-note" id="monitor-error" role="alert" hidden></p>
+    </section>
+
+    <section class="card signal-card" id="monitor-signal-card" aria-labelledby="signal-title">
+      <div class="card-head">
+        <h2 id="signal-title">Última lectura</h2>
+        <span class="tiny" id="monitor-updated">—</span>
+      </div>
+
+      <div class="shot-wrap">
+        <img id="monitor-shot" alt="Última captura analizada" hidden>
+        <div class="shot-empty" id="monitor-shot-empty">Aún no hay captura. Inicia el seguimiento para ver la pantalla aquí.</div>
+        <span class="shot-badge" id="monitor-shot-badge" hidden>Última captura</span>
+      </div>
+
+      <div class="asset-row" id="monitor-asset-row" hidden>
+        <div class="asset-left">
+          <strong id="monitor-asset">—</strong>
+          <span class="tf-tag" id="monitor-tf" hidden></span>
+        </div>
+        <span class="price-tag" id="monitor-price" hidden></span>
+      </div>
+
+      <div class="signal-body" id="monitor-signal-body" hidden>
+        <div class="signal-row" id="monitor-signal-row">
+          <div class="signal-main">
+            <span class="eyebrow">Señal de la IA</span>
+            <strong id="monitor-signal">—</strong>
+            <span class="signal-sub" id="monitor-signal-sub"></span>
+          </div>
+          <span class="confidence-box"><strong id="monitor-confidence">—</strong><span>confianza</span></span>
+        </div>
+        <p class="summary" id="monitor-summary"></p>
+        <div class="plan-row" id="monitor-plan" hidden></div>
+        <ul class="reasons" id="monitor-reasons"></ul>
+        <p class="provider-line" id="monitor-provider"></p>
+      </div>
+
+      <p class="nochart-note" id="monitor-nochart" hidden>No se detectó un gráfico de trading. Abre un gráfico y espera al siguiente análisis.</p>
+    </section>
+
+    <section class="card alerts-card" aria-labelledby="alerts-title">
+      <div class="card-head">
+        <h2 id="alerts-title">Avisos de compra y venta</h2>
+        <span class="tiny" id="monitor-alert-count">0</span>
+      </div>
+      <div class="latest-alert" id="monitor-latest-alert" hidden></div>
+      <p class="alert-empty" id="monitor-alert-empty">Aún no hay avisos. Cuando Pulso AI detecte COMPRAR o VENDER por primera vez o cambie la señal, te avisará aquí y con una notificación.</p>
+      <ul class="alert-list" id="monitor-alert-list" hidden></ul>
+      <p class="privacy-line">Avisa cuando la señal cambia a COMPRAR o VENDER. Si la misma señal vuelve tras un ESPERAR en menos de 2 minutos, no repite el aviso.</p>
+    </section>
+
+    <footer class="foot">
+      <strong>Solo fines educativos.</strong> Las señales pueden fallar. Pulso AI no ejecuta órdenes ni toca tus fondos.
+    </footer>
+    <p class="version">Pulso AI 1.5.0</p>
+  </main>
+</div>
+<script type="module" src="sidepanel.js"></script>
+</body>
+</html>

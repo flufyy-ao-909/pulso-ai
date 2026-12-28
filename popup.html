@@ -90,7 +90,13 @@
           <span id="screen-btn-label">Leer pantalla</span>
         </button>
       </div>
-      <p class="hint" id="asset-hint">Pares de Binance. «Leer pantalla» analiza el gráfico de la pestaña actual.</p>
+      <button class="live-btn" id="live-btn" type="button" title="Abre un panel lateral que vigila la pantalla y avisa cuando hay señal de compra o venta">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12s-3.5 6.5-9.5 6.5S2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.5"/>
+        </svg>
+        <span>Vigilar pantalla en vivo</span>
+      </button>
+      <p class="hint" id="asset-hint">Pares de Binance. «Leer pantalla» analiza una vez; «Vigilar pantalla en vivo» abre un panel que avisa de COMPRAR o VENDER.</p>
       <button class="accuracy-link" id="open-accuracy" type="button">
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4"/><path d="M12 1.5v4M12 18.5v4M1.5 12h4M18.5 12h4"/>
@@ -275,7 +281,7 @@
         <span class="count-pill pending"><strong id="signals-pending">0</strong> pendientes</span>
       </div>
       <ul class="signal-log" id="signals-list" hidden></ul>
-      <p class="accuracy-note" id="signals-note">Cada señal COMPRAR o VENDER de «Analizar con IA» se guarda con su precio de entrada y se compara con el cierre cuando vence su horizonte. Las de «Leer pantalla» no se registran porque el precio leído en la imagen no es verificable.</p>
+      <p class="accuracy-note" id="signals-note">Cada señal COMPRAR o VENDER de «Analizar con IA» se guarda con su precio de entrada y se compara con el cierre cuando vence su horizonte. Las de «Leer pantalla» y del seguimiento en vivo no se registran porque el precio leído en la imagen no es verificable.</p>
       <p class="accuracy-fine">Se necesitan al menos 10 señales cerradas para dar la cifra como orientativa. El registro se guarda solo en este navegador.</p>
     </div>
 
@@ -446,9 +452,9 @@
 
     <div class="privacy-note">
       <strong>Privacidad y datos</strong>
-      <p>Los precios vienen de la API pública de Binance. Tus claves de Gemini, Groq y OpenRouter se guardan en el almacenamiento local de la extensión y solo se envían a su proveedor. Con la IA local, el análisis no sale de tu equipo. Al analizar o leer la pantalla, los datos solo se envían al proveedor del motor elegido; las capturas nunca se guardan en la caché. El registro de señales para medir aciertos se guarda solo en este navegador.</p>
+      <p>Los precios vienen de la API pública de Binance. Tus claves de Gemini, Groq y OpenRouter se guardan en el almacenamiento local de la extensión y solo se envían a su proveedor. Con la IA local, el análisis no sale de tu equipo. Al analizar o leer la pantalla, los datos solo se envían al proveedor del motor elegido; las capturas nunca se guardan en la caché. En el seguimiento en vivo, la captura se envía al proveedor solo mientras el panel está activo y tú lo inicias; al detenerlo o cerrar el panel, se deja de capturar. El registro de señales para medir aciertos se guarda solo en este navegador.</p>
     </div>
-    <p class="version-line">Pulso AI 1.4.0</p>
+    <p class="version-line">Pulso AI 1.5.0</p>
   </section>
 </div>
 <script type="module" src="popup.js"></script>

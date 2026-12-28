@@ -65,6 +65,7 @@ const els = {
   screenBtnLabel: $('screen-btn-label'),
   screenSpinner: $('screen-spinner'),
   screenIcon: $('screen-icon'),
+  liveBtn: $('live-btn'),
   onboarding: $('onboarding'),
   loading: $('loading'),
   loadingTitle: $('loading-title'),
@@ -186,6 +187,7 @@ const state = {
   backtestBusy: false,
   signalsSnapshot: [],
   settingsDirty: false,
+  windowId: null,
   preview: !isExtensionContext,
 };
 
@@ -416,6 +418,7 @@ function setBusy(busy, mode = null) {
   const busyScreen = busy && state.busyMode === 'screen';
   els.analyzeBtn.disabled = busy;
   els.screenBtn.disabled = busy;
+  els.liveBtn.disabled = busy;
   els.openSettingsBtn.disabled = busy;
   els.openAccuracyBtn.disabled = busy;
   els.enginePill.disabled = busy;
@@ -1803,6 +1806,7 @@ function bindEvents() {
   }
 
   els.screenBtn.addEventListener('click', () => runScreenAnalysis());
+  els.liveBtn.addEventListener('click', openLiveMonitor);
   els.errorRetry.addEventListener('click', () => {
     if (state.lastAction === 'screen') runScreenAnalysis();
     else runAnalysis({ manual: true });
@@ -1810,8 +1814,55 @@ function bindEvents() {
   els.errorSettings.addEventListener('click', () => openSettings());
 }
 
+function openLiveMonitorError(error) {
+  console.error('[Pulso AI] no se pudo abrir el seguimiento en vivo', error);
+  showError(new Error('No se pudo abrir el panel lateral. Pulsa otra vez «Vigilar pantalla en vivo».'));
+}
+
+function openLiveMonitor() {
+  if (!isExtensionContext || !chrome.sidePanel || typeof chrome.sidePanel.open !== 'function') {
+    showError(new Error('El seguimiento en vivo necesita Chrome o Edge actualizado con panel lateral.'));
+    return;
+  }
+
+  const openForWindow = (windowId) => {
+    if (typeof windowId !== 'number') {
+      openLiveMonitorError(new Error('Sin ventana activa'));
+      return;
+    }
+    try {
+      const result = chrome.sidePanel.open({ windowId });
+      if (result && typeof result.then === 'function') {
+        result.then(() => window.close()).catch(openLiveMonitorError);
+      } else {
+        window.close();
+      }
+    } catch (error) {
+      openLiveMonitorError(error);
+    }
+  };
+
+  if (typeof state.windowId === 'number') {
+    openForWindow(state.windowId);
+    return;
+  }
+  try {
+    chrome.windows.getCurrent((win) => openForWindow(win?.id));
+  } catch (error) {
+    openLiveMonitorError(error);
+  }
+}
+
 async function init() {
   if (state.preview) document.documentElement.classList.add('preview');
+  if (isExtensionContext && chrome.windows?.getCurrent) {
+    try {
+      const win = await chrome.windows.getCurrent();
+      state.windowId = typeof win?.id === 'number' ? win.id : null;
+    } catch {
+      state.windowId = null;
+    }
+  }
   try {
     state.settings = await getSettings();
   } catch (error) {
