@@ -452,9 +452,33 @@
 
     <div class="privacy-note">
       <strong>Privacidad y datos</strong>
-      <p>Los precios vienen de la API pública de Binance. Tus claves de Gemini, Groq y OpenRouter se guardan en el almacenamiento local de la extensión y solo se envían a su proveedor. Con la IA local, el análisis no sale de tu equipo. Al analizar o leer la pantalla, los datos solo se envían al proveedor del motor elegido; las capturas nunca se guardan en la caché. En el seguimiento en vivo, la captura se envía al proveedor solo mientras el panel está activo y tú lo inicias; al detenerlo o cerrar el panel, se deja de capturar. El registro de señales para medir aciertos se guarda solo en este navegador.</p>
+      <p>Los precios vienen de la API pública de Binance. Tus claves de Gemini, Groq y OpenRouter se guardan en el almacenamiento local de la extensión y solo se envían a su proveedor. Con la IA local, el análisis no sale de tu equipo. Al analizar o leer la pantalla, los datos solo se envían al proveedor del motor elegido; las capturas nunca se guardan en la caché. En el seguimiento en vivo, la captura se envía al proveedor solo mientras el panel está activo y tú lo inicias; al detenerlo o cerrar el panel, se deja de capturar. El registro de señales para medir aciertos se guarda solo en este navegador. Al abrir el popup se consulta la última versión pública en GitHub; no se envía ningún dato tuyo.</p>
     </div>
-    <p class="version-line">Pulso AI 1.5.0</p>
+    <p class="version-line">Pulso AI 1.6.0</p>
+  </section>
+</div>
+
+<div class="update-overlay" id="update-overlay" hidden>
+  <section class="update-modal" role="dialog" aria-modal="true" aria-labelledby="update-title" aria-describedby="update-text">
+    <div class="update-icon" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 19h16"/>
+      </svg>
+    </div>
+    <span class="update-kicker">Nueva versión</span>
+    <h2 id="update-title">Actualiza Pulso AI</h2>
+    <p class="update-text" id="update-text">Ya está disponible <strong id="update-version">—</strong>. Tienes la <strong id="update-current">—</strong>.</p>
+    <ol class="update-steps" id="update-steps">
+      <li>Pulsa «Descargar actualización» y guarda el ZIP.</li>
+      <li>Descomprime el ZIP y reemplaza los archivos de tu carpeta de la extensión.</li>
+      <li>Abre <code>chrome://extensions</code> o <code>edge://extensions</code> y pulsa «Recargar».</li>
+    </ol>
+    <div class="update-actions">
+      <button class="primary-btn" id="update-now" type="button">Descargar actualización</button>
+      <button class="ghost-btn" id="update-later" type="button">Más tarde</button>
+    </div>
+    <a class="update-link" id="update-release" href="https://github.com/flufyy-ao-909/pulso-ai/releases/latest" target="_blank" rel="noopener noreferrer">Ver novedades de la versión ↗</a>
+    <p class="update-note">Se abrirá una pestaña nueva. Si eliges «Más tarde», se recordará en 24 horas.</p>
   </section>
 </div>
 <script type="module" src="popup.js"></script>

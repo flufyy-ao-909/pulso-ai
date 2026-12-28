@@ -13,6 +13,7 @@ Extensión de Chrome y Edge que analiza criptomonedas con inteligencia artificia
 - Gráfico de precio y temporalidades de 15 minutos, 1 hora, 4 horas y 1 día.
 - **Leer pantalla**: captura la pestaña visible, detecta si hay un gráfico y lo analiza con visión. Si la pantalla no es de trading, lo indica sin forzar una señal.
 - **Seguimiento en vivo**: abre un panel lateral que permanece visible mientras navegas. Mira la pestaña activa cada 15, 30 o 60 segundos y avisa en el panel, con una notificación y un sonido opcional cuando aparece una señal de COMPRAR o VENDER o cambia la señal. Requiere un permiso de captura que se pide al iniciar y se puede detener en cualquier momento.
+- **Aviso de actualización**: al abrir el popup consulta la última release pública de Pulso AI en GitHub (como máximo una vez por hora). Si hay una versión más nueva, muestra un diálogo con la versión disponible, un botón para descargar el ZIP y los pasos para recargar la extensión. El botón **Más tarde** lo oculta durante 24 horas.
 - **Aciertos**: porcentaje medido de dos formas: un backtest histórico sobre velas de Binance (regla de tendencia EMA + ADX + RSI) y un registro de las señales reales de la IA comparadas con el precio posterior. Incluye un desglose de efectividad por motor y modelo.
 - Caché de 2 minutos para no repetir llamadas a la IA al reabrir el popup. Las capturas de pantalla nunca se guardan.
 - Cuatro motores de IA:
@@ -25,7 +26,7 @@ Extensión de Chrome y Edge que analiza criptomonedas con inteligencia artificia
 
 ### Desde una release
 
-1. Descarga `pulso-ai-v1.5.0.zip` desde la página de releases.
+1. Descarga `pulso-ai-v1.6.0.zip` desde la página de releases.
 2. Descomprime el archivo.
 3. Abre `chrome://extensions` o `edge://extensions`.
 4. Activa el **modo desarrollador**.
@@ -66,6 +67,17 @@ La lectura de pantalla necesita visión: la IA local en Chrome si el modelo admi
 
 El seguimiento necesita un motor con visión (IA local disponible para imágenes o una clave de Google Gemini, Groq u OpenRouter) y consume cuota de ese motor en cada análisis. Las capturas se muestran en el panel, pero no se guardan en disco ni en la caché, y las señales del seguimiento no se registran en Aciertos porque el precio leído en la imagen no es verificable.
 
+### Aviso de actualización
+
+1. Cuando exista una versión nueva publicada en GitHub, al abrir el popup aparece el diálogo **Actualiza Pulso AI** con tu versión actual y la nueva.
+2. Pulsa **Descargar actualización**. Se abre una pestaña nueva con la descarga del ZIP (o con la página de la release si no hay ZIP).
+3. Descomprime el ZIP y reemplaza los archivos de la carpeta de tu extensión.
+4. Abre `chrome://extensions` o `edge://extensions` y pulsa **Recargar** en Pulso AI.
+
+Si no quieres actualizar ahora, pulsa **Más tarde** (o Escape). El aviso de esa versión vuelve a aparecer a las 24 horas. El enlace **Ver novedades de la versión** abre la página de la release en GitHub.
+
+La extensión se carga descomprimida, así que el navegador no la actualiza sola: el aviso sirve para que sepas que hay una versión nueva y te lleva a la descarga. La comprobación usa una caché de una hora; si no hay conexión o GitHub falla, se ignora sin mostrar errores.
+
 ### Porcentaje de acierto
 
 Pulsa **Ver porcentaje de acierto** debajo del formulario. La vista de Aciertos usa el activo y la temporalidad seleccionados y muestra dos cifras distintas:
@@ -87,7 +99,8 @@ En **Analizar con IA**, la IA recibe el voto técnico de la regla de tendencia E
 
 ## Privacidad y permisos
 
-- `storage`: guarda ajustes, las claves de Gemini, Groq y OpenRouter, la última caché y las preferencias del seguimiento en vivo en el navegador. Las claves no se sincronizan.
+- `storage`: guarda ajustes, las claves de Gemini, Groq y OpenRouter, la última caché, las preferencias del seguimiento en vivo y la caché del aviso de actualización en el navegador. Las claves no se sincronizan.
+- `api.github.com`: solo se usa para consultar la última release pública de Pulso AI al abrir el popup. No se envía ningún dato tuyo ni ninguna clave.
 - `activeTab`: solo al pulsar **Leer pantalla** permite capturar la parte visible de la pestaña actual. No se pide acceso a todas las webs de forma permanente.
 - `sidePanel`: muestra el panel lateral del seguimiento en vivo mientras navegas.
 - `notifications`: muestra el aviso del navegador cuando el seguimiento detecta una señal de COMPRAR o VENDER.
@@ -98,7 +111,7 @@ En **Analizar con IA**, la IA recibe el voto técnico de la regla de tendencia E
 - `openrouter.ai`: solo se usa si eliges OpenRouter. Incluye la lista pública de modelos para elegir uno gratuito con visión y el envío del resumen numérico o la captura que analices con **Leer pantalla**.
 - El registro de señales para medir aciertos se guarda solo en el almacenamiento local de la extensión. Guarda hasta 200 señales con su activo, precio y resultado.
 
-Con la IA local, el análisis y la captura no salen de tu equipo. Con Google Gemini, Groq u OpenRouter, la captura se envía solo al proveedor del motor elegido cuando pulsas **Leer pantalla** o mientras el **seguimiento en vivo** está iniciado; no se guarda en disco ni en la caché. Pulso AI no lee la pantalla por su cuenta: solo captura cuando tú lo pides una vez o mientras el panel de seguimiento está activo.
+Con la IA local, el análisis y la captura no salen de tu equipo. Con Google Gemini, Groq u OpenRouter, la captura se envía solo al proveedor del motor elegido cuando pulsas **Leer pantalla** o mientras el **seguimiento en vivo** está iniciado; no se guarda en disco ni en la caché. Pulso AI no lee la pantalla por su cuenta: solo captura cuando tú lo pides una vez o mientras el panel de seguimiento está activo. Para el aviso de actualización solo se consulta la última versión pública en GitHub; no se envían datos personales.
 
 ## Estructura
 
@@ -111,6 +124,7 @@ src/indicators.js                   Indicadores técnicos y voto técnico
 src/ai.js                           Prompt API local, Gemini, Groq, OpenRouter, visión y validación de respuestas
 src/screen.js                       Captura de la pestaña visible y optimización de la imagen
 src/monitor.js                      Ajustes, motor de visión y decisión de avisos del seguimiento en vivo
+src/update.js                       Consulta de la última release, comparación de versiones y aviso de actualización
 src/accuracy.js                     Backtest, registro de señales y resolución de aciertos
 src/storage.js                      Ajustes, caché y registro de señales
 icons/                              Iconos de la extensión
@@ -125,6 +139,7 @@ icons/                              Iconos de la extensión
 - El intervalo mínimo es de 15 segundos. Cada análisis consume una petición del plan gratuito o de pago del motor elegido; con intervalos cortos el límite diario o por minuto se puede agotar antes. Si hay errores repetidos, el seguimiento se detiene.
 - Los avisos son orientativos: una señal COMPRAR o VENDER no es una orden ni una garantía. Pulso AI no ejecuta operaciones ni toca tus fondos.
 - El seguimiento en vivo no guarda las capturas ni registra sus señales en Aciertos.
+- La extensión cargada descomprimida no se actualiza sola. El aviso de actualización solo aparece cuando hay una versión más nueva en GitHub y se abre el popup; no descarga ni instala nada por su cuenta. La comprobación se guarda una hora en caché; si no hay conexión, no se muestra el aviso.
 - El backtest mide una regla técnica fija con los indicadores que recibe la IA; no ejecuta la IA sobre el pasado ni predice el futuro. No incluye comisiones, deslizamiento ni impuestos. Los resultados pasados no garantizan resultados futuros.
 - El voto técnico y la tendencia mayor son apoyo para la IA; la decisión final es de la IA. El contexto de tendencia mayor puede faltar si Binance no responde o si la temporalidad analizada ya es diaria.
 - El porcentaje de las señales de la IA empieza sin datos: se llena con las señales COMPRAR o VENDER que generes y que ya hayan vencido. Con pocas señales la cifra no es fiable.
@@ -134,6 +149,8 @@ icons/                              Iconos de la extensión
 - Las señales pueden fallar. Verifica siempre antes de operar y no inviertas dinero que no puedas perder.
 
 ## Versión
+
+`1.6.0` — añade el aviso de actualización en el popup: consulta la última release en GitHub, compara la versión y muestra un diálogo con descarga y pasos para recargar, con opción «Más tarde» durante 24 horas.
 
 `1.5.0` — añade el seguimiento de pantalla en vivo en un panel lateral, con captura periódica de la pestaña activa, avisos de COMPRAR y VENDER en el panel y con notificación del navegador, sonido opcional y permiso de captura pedido solo al iniciar.
 

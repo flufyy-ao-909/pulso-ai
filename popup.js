@@ -35,6 +35,7 @@ import {
   resolvePendingSignals,
   summarizeSignalLog,
 } from './src/accuracy.js';
+import { checkForUpdate, snoozeUpdate } from './src/update.js';
 
 const CACHE_TTL_MS = 120000;
 const RING_CIRCUMFERENCE = 2 * Math.PI * 24;
@@ -168,6 +169,12 @@ const els = {
   signalsPending: $('signals-pending'),
   signalsList: $('signals-list'),
   engineStats: $('engine-stats'),
+  updateOverlay: $('update-overlay'),
+  updateVersion: $('update-version'),
+  updateCurrent: $('update-current'),
+  updateNow: $('update-now'),
+  updateLater: $('update-later'),
+  updateRelease: $('update-release'),
 };
 
 const state = {
@@ -188,6 +195,7 @@ const state = {
   signalsSnapshot: [],
   settingsDirty: false,
   windowId: null,
+  updateInfo: null,
   preview: !isExtensionContext,
 };
 
@@ -1807,6 +1815,22 @@ function bindEvents() {
 
   els.screenBtn.addEventListener('click', () => runScreenAnalysis());
   els.liveBtn.addEventListener('click', openLiveMonitor);
+  els.updateNow.addEventListener('click', openUpdateDownload);
+  els.updateLater.addEventListener('click', () => {
+    const version = state.updateInfo?.version;
+    closeUpdatePrompt();
+    if (version) {
+      snoozeUpdate(version).catch((error) => {
+        console.warn('[Pulso AI] no se pudo guardar el aviso de actualización', error);
+      });
+    }
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !els.updateOverlay.hidden) {
+      event.preventDefault();
+      els.updateLater.click();
+    }
+  });
   els.errorRetry.addEventListener('click', () => {
     if (state.lastAction === 'screen') runScreenAnalysis();
     else runAnalysis({ manual: true });
@@ -1853,6 +1877,57 @@ function openLiveMonitor() {
   }
 }
 
+function showUpdatePrompt(info) {
+  const release = info?.release;
+  if (!release) return;
+  state.updateInfo = release;
+  els.updateVersion.textContent = `v${release.version}`;
+  els.updateCurrent.textContent = `v${info.currentVersion}`;
+  els.updateNow.textContent = release.zipUrl ? 'Descargar actualización' : 'Abrir página de descarga';
+  els.updateRelease.href = release.url;
+  els.updateOverlay.hidden = false;
+  els.app.inert = true;
+  try {
+    els.updateNow.focus();
+  } catch {
+    // Sin foco disponible.
+  }
+}
+
+function closeUpdatePrompt() {
+  state.updateInfo = null;
+  els.updateOverlay.hidden = true;
+  els.app.inert = false;
+}
+
+function openUpdateDownload() {
+  const release = state.updateInfo;
+  if (!release) return;
+  const target = release.zipUrl || release.url;
+  try {
+    if (typeof chrome !== 'undefined' && chrome.tabs?.create) {
+      chrome.tabs.create({ url: target });
+    } else {
+      window.open(target, '_blank', 'noopener');
+    }
+  } catch (error) {
+    console.warn('[Pulso AI] no se pudo abrir la descarga', error);
+    window.open(release.url, '_blank', 'noopener');
+  }
+  closeUpdatePrompt();
+}
+
+async function checkUpdatePrompt() {
+  if (!isExtensionContext || !chrome.runtime?.getManifest) return;
+  try {
+    const currentVersion = chrome.runtime.getManifest().version;
+    const info = await checkForUpdate({ currentVersion });
+    if (info.show && info.release) showUpdatePrompt(info);
+  } catch (error) {
+    console.warn('[Pulso AI] no se pudo comprobar la actualización', error);
+  }
+}
+
 async function init() {
   if (state.preview) document.documentElement.classList.add('preview');
   if (isExtensionContext && chrome.windows?.getCurrent) {
@@ -1873,6 +1948,7 @@ async function init() {
   updateProviderIndicators();
   updateHeaderEngine();
   renderLocalPanel();
+  checkUpdatePrompt();
   await autoStart();
 }
 
