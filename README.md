@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/flufyy-ao-909/pulso-ai/main/pulso-ai-extension/icons/icon128.png" alt="Pulso AI" width="96" />
+  <img src="https://raw.githubusercontent.com/flufyy-ao-909/pulso-ai/main/icons/icon128.png" alt="Pulso AI" width="96" />
 </p>
 
 <p align="center">
