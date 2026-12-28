@@ -189,6 +189,7 @@ Para probar cambios, recarga la extensión en `chrome://extensions` o `edge://ex
 
 ## Historial de versiones
 
+- `1.9.4` — acelera OpenRouter: caché de la lista de modelos 5 min, menos modelos por intento, tiempos de espera más cortos (30 s señal, 45 s pantalla) y fetch de modelos con 8 s.
 - `1.9.3` — permite que la IA sugiera y, de forma experimental, aplique acciones en la pantalla (cambiar temporalidad, activar indicador) durante el seguimiento y la lectura de pantalla.
 - `1.9.2` — mejora la efectividad de la regla técnica en cripto y acciones: 15m cripto 63,0 %, 1h 63,7 %, 4h 75,5 %, 1d 63,2 %; acciones 15m 63,2 %, 4h 62,2 %, 1d 62,6 %. Desactiva señales en acciones de 1h por falta de fiabilidad. Añade retorno de 5 velas a los indicadores.
 - `1.9.1` — corrige OpenRouter: detecta el bloqueo por privacidad de datos (error 404) con enlace a la configuración de privacidad, prueba la conexión con una llamada real, reintenta con hasta 4 modelos (incluido `openrouter/free`), envía `response_format` JSON y reintenta sin extras ante un 400, y muestra mensajes más claros para 402, 403 y 429. Sin cambios en la regla técnica de la 1.9.0.

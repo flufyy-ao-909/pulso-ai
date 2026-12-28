@@ -1031,7 +1031,7 @@ async function callCloudAnalysis({
     apiKey,
     method: 'POST',
     fetchImpl,
-    timeoutMs: isScreen ? 90000 : 60000,
+    timeoutMs: isScreen ? 45000 : 30000,
     providerName,
     extraHeaders: kind === 'openrouter' ? openRouterHeaders() : {},
   };
@@ -1142,7 +1142,14 @@ export async function analyzeScreenWithGroq(image, apiKey, { model = GROQ_VISION
 
 /* OpenRouter ------------------------------------------------------- */
 
-async function fetchOpenRouterModels(fetchImpl = fetch, timeoutMs = 20000) {
+let openRouterModelsCache = null;
+const OPENROUTER_MODELS_CACHE_TTL = 5 * 60 * 1000;
+
+async function fetchOpenRouterModels(fetchImpl = fetch, timeoutMs = 8000) {
+  const now = Date.now();
+  if (openRouterModelsCache && (now - openRouterModelsCache.at) < OPENROUTER_MODELS_CACHE_TTL) {
+    return openRouterModelsCache.data;
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -1153,9 +1160,11 @@ async function fetchOpenRouterModels(fetchImpl = fetch, timeoutMs = 20000) {
     });
     if (!response.ok) return [];
     const payload = await response.json();
-    return Array.isArray(payload?.data) ? payload.data : [];
+    const data = Array.isArray(payload?.data) ? payload.data : [];
+    openRouterModelsCache = { at: Date.now(), data };
+    return data;
   } catch {
-    return [];
+    return openRouterModelsCache?.data || [];
   } finally {
     clearTimeout(timer);
   }
@@ -1190,7 +1199,7 @@ function openRouterHeaders() {
   return { 'HTTP-Referer': 'https://github.com/flufyy-ao-909/pulso-ai', 'X-OpenRouter-Title': 'Pulso AI' };
 }
 
-function openRouterCandidates(models, preferred, limit = 4) {
+function openRouterCandidates(models, preferred, limit = 3) {
   const list = [];
   if (typeof preferred === 'string' && preferred.trim()) list.push(preferred.trim().replace(/^models\//, ''));
   list.push(...pickOpenRouterModels(models, 3));
@@ -1203,7 +1212,7 @@ async function probeOpenRouterModel(candidate, apiKey, fetchImpl) {
     apiKey,
     method: 'POST',
     fetchImpl,
-    timeoutMs: 30000,
+    timeoutMs: 20000,
     providerName: 'OpenRouter',
     extraHeaders: openRouterHeaders(),
     body: {
