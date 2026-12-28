@@ -89,6 +89,11 @@ const els = {
   resScreenPrice: $('res-screen-price'),
   resScreenDesc: $('res-screen-desc'),
   resScreenNote: $('res-screen-note'),
+  resScreenAction: $('res-screen-action'),
+  resScreenActionQuestion: $('res-screen-action-question'),
+  resScreenActionText: $('res-screen-action-text'),
+  resScreenActionBtn: $('res-screen-action-btn'),
+  resScreenActionNote: $('res-screen-action-note'),
   resPair: $('res-pair'),
   resSource: $('res-source'),
   resTimeframe: $('res-timeframe'),
@@ -1147,6 +1152,82 @@ function showScreenCard(result) {
   els.resScreenDesc.hidden = !analysis.description;
 }
 
+let currentPopupScreenAction = null;
+
+function renderPopupScreenAction(analysis, isChart) {
+  currentPopupScreenAction = analysis?.action || null;
+  const action = currentPopupScreenAction;
+  const hasAction = Boolean(isChart && action && action.type && action.type !== 'ninguna');
+  const question = String(analysis?.question || '').trim();
+  els.resScreenActionQuestion.hidden = !question;
+  els.resScreenActionQuestion.textContent = question;
+  els.resScreenActionText.textContent = hasAction
+    ? (action.type === 'cambiar_temporalidad'
+      ? `Cambiar temporalidad a ${action.value || '4h'}`
+      : action.type === 'activar_indicador'
+        ? `Activar indicador: ${action.value || 'Perfil de volumen'}`
+        : action.type === 'desactivar_indicador'
+          ? `Desactivar indicador: ${action.value || ''}`
+          : action.value || 'Aplicar acción')
+    : '';
+  els.resScreenActionBtn.hidden = !hasAction;
+  els.resScreenActionBtn.disabled = !hasAction;
+  els.resScreenActionNote.textContent = hasAction
+    ? 'Experimental: Pulso AI intentará aplicar el cambio en la pestaña activa.'
+    : '';
+  els.resScreenAction.hidden = !hasAction && !question;
+}
+
+async function applyPopupScreenAction() {
+  const action = currentPopupScreenAction;
+  if (!action || action.type === 'ninguna') return;
+  els.resScreenActionBtn.disabled = true;
+  els.resScreenActionNote.textContent = 'Intentando aplicar el cambio…';
+  try {
+    const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+    const tab = tabs && tabs[0];
+    if (!tab?.id) throw new Error('No hay pestaña activa.');
+    const results = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: (type, value) => {
+        const norm = (s) => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+        const variants = type === 'cambiar_temporalidad'
+          ? [value, value.toUpperCase(), value.toLowerCase()]
+          : [value];
+        const pool = [...document.querySelectorAll('button, [role="button"], a, span, div, li')];
+        let clicked = false;
+        for (const variant of variants) {
+          const v = norm(variant);
+          for (const el of pool) {
+            const text = norm(el.textContent || el.getAttribute('aria-label') || el.title || '');
+            if (!text) continue;
+            if (text === v || text.includes(v)) {
+              const rect = el.getBoundingClientRect();
+              if (rect.width > 0 && rect.height > 0) {
+                el.click();
+                clicked = true;
+                break;
+              }
+            }
+          }
+          if (clicked) break;
+        }
+        return clicked;
+      },
+      args: [action.type, action.value],
+    });
+    const ok = Array.isArray(results) && results.some((r) => r?.result === true);
+    els.resScreenActionNote.textContent = ok
+      ? 'Cambio aplicado (o al menos se hizo clic). Revisa el gráfico.'
+      : 'No se encontró el control en la página. Hazlo a mano.';
+  } catch (error) {
+    console.warn('[Pulso AI] no se pudo aplicar la acción', error);
+    els.resScreenActionNote.textContent = 'No se pudo aplicar automáticamente. Hazlo a mano.';
+  } finally {
+    els.resScreenActionBtn.disabled = false;
+  }
+}
+
 function showResult(result, { fromCache = false } = {}) {
   const analysis = result.analysis;
   const isScreen = result.mode === 'screen';
@@ -1163,6 +1244,7 @@ function showResult(result, { fromCache = false } = {}) {
     els.resScreenNote.textContent = isChart
       ? ''
       : 'No se detectó un gráfico de trading con datos suficientes. Abre un gráfico o una pantalla de trading y vuelve a pulsar «Leer pantalla».';
+    renderPopupScreenAction(analysis, isChart);
   }
 
   if (!isChart) {
@@ -1170,6 +1252,7 @@ function showResult(result, { fromCache = false } = {}) {
     els.planCard.hidden = true;
     els.reasonsCard.hidden = true;
     els.risksCard.hidden = true;
+    els.resScreenAction.hidden = true;
     setMainPanel('result');
     return;
   }
@@ -1836,6 +1919,7 @@ function bindEvents() {
   }
 
   els.screenBtn.addEventListener('click', () => runScreenAnalysis());
+  els.resScreenActionBtn?.addEventListener('click', () => { applyPopupScreenAction(); });
   els.liveBtn.addEventListener('click', openLiveMonitor);
   els.updateNow.addEventListener('click', openUpdateDownload);
   els.updateLater.addEventListener('click', () => {

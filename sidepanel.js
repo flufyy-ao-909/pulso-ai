@@ -47,6 +47,11 @@ const els = {
   plan: $('monitor-plan'),
   reasons: $('monitor-reasons'),
   provider: $('monitor-provider'),
+  action: $('monitor-action'),
+  actionQuestion: $('monitor-action-question'),
+  actionText: $('monitor-action-text'),
+  actionBtn: $('monitor-action-btn'),
+  actionNote: $('monitor-action-note'),
   nochart: $('monitor-nochart'),
   alertCount: $('monitor-alert-count'),
   latestAlert: $('monitor-latest-alert'),
@@ -92,6 +97,7 @@ const state = {
   lastAlert: null,
   alerts: [],
   lastResult: null,
+  currentScreenAction: null,
   timerId: null,
   nextRunAt: null,
   audioCtx: null,
@@ -140,6 +146,82 @@ function createEl(tag, className = '', text = null) {
   if (className) node.className = className;
   if (text !== null) node.textContent = text;
   return node;
+}
+
+function actionLabel(action) {
+  if (!action || action.type === 'ninguna') return '';
+  if (action.type === 'cambiar_temporalidad') return `Cambiar temporalidad a ${action.value || '4h'}`;
+  if (action.type === 'activar_indicador') return `Activar indicador: ${action.value || 'Perfil de volumen'}`;
+  if (action.type === 'desactivar_indicador') return `Desactivar indicador: ${action.value || ''}`;
+  return action.value || 'Aplicar acción';
+}
+
+function renderScreenAction(analysis) {
+  state.currentScreenAction = analysis?.action || null;
+  const action = state.currentScreenAction;
+  const hasAction = Boolean(action && action.type && action.type !== 'ninguna');
+  const question = String(analysis?.question || '').trim();
+
+  els.actionQuestion.hidden = !question;
+  els.actionQuestion.textContent = question;
+  els.actionText.textContent = hasAction ? actionLabel(action) : (question ? '' : '');
+  els.actionBtn.hidden = !hasAction;
+  els.actionBtn.disabled = !hasAction;
+  els.actionNote.textContent = hasAction
+    ? 'Experimental: Pulso AI intentará aplicar el cambio en la pestaña activa. Si no funciona, hazlo a mano.'
+    : '';
+  els.action.hidden = !hasAction && !question;
+}
+
+async function applyScreenAction() {
+  const action = state.currentScreenAction;
+  if (!action || action.type === 'ninguna') return;
+  els.actionBtn.disabled = true;
+  els.actionNote.textContent = 'Intentando aplicar el cambio…';
+  try {
+    const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+    const tab = tabs && tabs[0];
+    if (!tab?.id) throw new Error('No hay pestaña activa.');
+    const results = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: (type, value) => {
+        const norm = (s) => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+        const target = norm(value);
+        const variants = type === 'cambiar_temporalidad'
+          ? [value, value.toUpperCase(), value.toLowerCase(), `${value}h`, value.replace('h', '')]
+          : [value];
+        const pool = [...document.querySelectorAll('button, [role="button"], a, span, div, li')];
+        let clicked = false;
+        for (const variant of variants) {
+          const v = norm(variant);
+          for (const el of pool) {
+            const text = norm(el.textContent || el.getAttribute('aria-label') || el.title || '');
+            if (!text) continue;
+            if (text === v || text.includes(v)) {
+              const rect = el.getBoundingClientRect();
+              if (rect.width > 0 && rect.height > 0) {
+                el.click();
+                clicked = true;
+                break;
+              }
+            }
+          }
+          if (clicked) break;
+        }
+        return clicked;
+      },
+      args: [action.type, action.value],
+    });
+    const ok = Array.isArray(results) && results.some((r) => r?.result === true);
+    els.actionNote.textContent = ok
+      ? 'Cambio aplicado (o al menos se hizo clic). Revisa el gráfico.'
+      : 'No se encontró el control en la página. Hazlo a mano.';
+  } catch (error) {
+    console.warn('[Pulso AI] no se pudo aplicar la acción', error);
+    els.actionNote.textContent = 'No se pudo aplicar automáticamente. Hazlo a mano.';
+  } finally {
+    els.actionBtn.disabled = false;
+  }
 }
 
 function providerErrorText(choice) {
@@ -385,6 +467,7 @@ function renderLiveResult(result) {
     els.signalBody.hidden = true;
     els.nochart.hidden = false;
     els.provider.textContent = providerDisplay(result.provider);
+    els.action.hidden = true;
     return;
   }
 
@@ -415,6 +498,7 @@ function renderLiveResult(result) {
   els.reasons.replaceChildren(...reasons.map((reason) => createEl('li', '', reason)));
   els.reasons.hidden = reasons.length === 0;
   els.provider.textContent = providerDisplay(result.provider);
+  renderScreenAction(analysis);
 }
 
 function handleLiveResult(result) {
@@ -613,6 +697,7 @@ async function startMonitoring() {
 }
 
 function bindEvents() {
+  els.actionBtn?.addEventListener('click', () => { applyScreenAction(); });
   els.toggle.addEventListener('click', () => {
     if (state.running) stopMonitoring();
     else startMonitoring();
