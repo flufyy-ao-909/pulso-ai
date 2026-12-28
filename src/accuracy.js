@@ -4,7 +4,7 @@
  * de la IA comparadas con el precio posterior.
  */
 import { emaSeries, rsiSeries, adxSeries, atrSeries, trendFromEma, technicalVote } from './indicators.js';
-import { TIMEFRAMES, HIGHER_TIMEFRAMES, MarketError, fetchKlines } from './market.js';
+import { TIMEFRAMES, HIGHER_TIMEFRAMES, MarketError, fetchKlines, SOURCE_YAHOO } from './market.js';
 import { readSignals, writeSignals } from './storage.js';
 
 export { technicalVote } from './indicators.js';
@@ -23,7 +23,7 @@ export const TIMEFRAME_MS = {
   '1d': 24 * 60 * 60 * 1000,
 };
 
-export const BACKTEST_RULE_TEXT = 'Regla técnica: tendencia EMA 20/50/200 estricta, ADX(14) ≥ 30, retroceso de al menos 0,25 ATR desde la EMA20 y temporalidad mayor alineada (RSI de la mayor ≤ 70 en compra o ≥ 30 en venta; en 1d se usa la semanal). Acierto = el cierre N velas después se movió en la dirección de la señal. Sin comisiones ni deslizamiento.';
+export const BACKTEST_RULE_TEXT = 'Regla técnica. Cripto y 15m: tendencia EMA 20/50/200 estricta, ADX(14) ≥ 30, retroceso ≥ 0,25 ATR desde la EMA20 y temporalidad mayor alineada (RSI de la mayor ≤ 70 en compra o ≥ 30 en venta; semanal en 1d). Acciones, fondos e índices (ADX(14) ≥ 30 y temporalidad mayor disponible): 1d: compra con EMA 20>50>200, retroceso ≥ 1 ATR, cierre en la mitad alta, tendencia semanal alcista, ADX semanal ≥ 30 y RSI semanal ≤ 70; venta con RSI(14) ≥ 70 y cierre bajo la EMA200. 4h: compra con EMA 20>50>200, retroceso ≥ 1 ATR, cierre alcista en la mitad alta, tendencia diaria alcista, ADX diario ≥ 25 y RSI diario ≤ 70; sin ventas. 1h: compra con EMA 20>50>200, retroceso ≥ 0,25 ATR, ADX(14) que sube más de 6 puntos en 5 velas, tendencia de 4h alcista, ADX de 4h ≥ 25 y RSI de 4h ≤ 70; sin ventas. Acierto = el cierre N velas después se movió en la dirección de la señal. Sin comisiones ni deslizamiento.';
 
 const MIN_BACKTEST_CANDLES = 230;
 const BACKTEST_START_INDEX = 200;
@@ -41,7 +41,7 @@ function rateOf(wins, total) {
  * Backtest puro. Recibe velas cerradas y evalúa la regla técnica en cada vela.
  * Una operación entra al cierre de la vela i y se compara con el cierre de i + horizonte.
  */
-export function evaluateBacktest(candles, { timeframe = '1h', horizonCandles, higherCandles } = {}) {
+export function evaluateBacktest(candles, { timeframe = '1h', horizonCandles, higherCandles, profile = 'crypto' } = {}) {
   const horizon = Number.isInteger(horizonCandles) && horizonCandles > 0
     ? horizonCandles
     : (EVAL_HORIZONS[timeframe]?.candles || 24);
@@ -71,17 +71,20 @@ export function evaluateBacktest(candles, { timeframe = '1h', horizonCandles, hi
   const ema200 = emaSeries(closes, 200);
   const adxValues = adxSeries(list, 14);
   const atrValues = atrSeries(list, 14);
+  const rsiValues = rsiSeries(closes, 14);
 
   // Alinea la temporalidad mayor usando solo velas ya cerradas en cada vela base.
   const higherList = Array.isArray(higherCandles) ? higherCandles : [];
   const higherTrendAt = new Array(list.length).fill(null);
   const higherRsiAt = new Array(list.length).fill(null);
+  const higherAdxAt = new Array(list.length).fill(null);
   if (higherList.length >= 200) {
     const hCloses = higherList.map((candle) => candle.close);
     const hEma20 = emaSeries(hCloses, 20);
     const hEma50 = emaSeries(hCloses, 50);
     const hEma200 = emaSeries(hCloses, 200);
     const hRsi = rsiSeries(hCloses, 14);
+    const hAdx = adxSeries(higherList, 14);
     const hTrend = hCloses.map((close, index) => trendFromEma(close, hEma20[index], hEma50[index], hEma200[index]).label);
     let h = -1;
     for (let i = 0; i < list.length; i += 1) {
@@ -94,6 +97,7 @@ export function evaluateBacktest(candles, { timeframe = '1h', horizonCandles, hi
       if ((label === 'Alcista' || label === 'Bajista') && Number.isFinite(hRsi[h])) {
         higherTrendAt[i] = label;
         higherRsiAt[i] = hRsi[h];
+        higherAdxAt[i] = Number.isFinite(hAdx[h]) ? hAdx[h] : null;
       }
     }
   }
@@ -114,6 +118,11 @@ export function evaluateBacktest(candles, { timeframe = '1h', horizonCandles, hi
     if (!(price > 0)) continue;
     evaluated += 1;
 
+    const candle = list[i];
+    const rangePos = candle.high > candle.low ? (price - candle.low) / (candle.high - candle.low) : 0.5;
+    const adxChange5 = i >= 5 && Number.isFinite(adxValues[i]) && Number.isFinite(adxValues[i - 5])
+      ? adxValues[i] - adxValues[i - 5]
+      : null;
     const signal = technicalVote({
       price,
       ema20: ema20[i],
@@ -123,6 +132,14 @@ export function evaluateBacktest(candles, { timeframe = '1h', horizonCandles, hi
       atr: atrValues[i],
       higherTrend: higherTrendAt[i],
       higherRsi: higherRsiAt[i],
+      higherAdx: higherAdxAt[i],
+      rsi14: rsiValues[i],
+      rangePos,
+      adxChange5,
+      prevClose: i > 0 ? closes[i - 1] : null,
+      lastClose: price,
+      profile,
+      timeframe,
     });
     if (signal === 'ESPERAR') {
       neutralSignals += 1;
@@ -181,12 +198,14 @@ export async function runBacktest(inputSymbol, timeframe = '1h', { fetchImpl, li
       'INSUFFICIENT_DATA',
     );
   }
-  const metrics = evaluateBacktest(closed, { timeframe, higherCandles: higherClosed });
+  const profile = data.source === SOURCE_YAHOO ? 'equity' : 'crypto';
+  const metrics = evaluateBacktest(closed, { timeframe, higherCandles: higherClosed, profile });
   return {
     ...metrics,
     symbol: data.symbol,
     pair: data.pair,
     timeframe,
+    profile,
     higherTimeframe,
     horizonLabel: EVAL_HORIZONS[timeframe].label,
     totalCandles: closed.length,

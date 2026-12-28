@@ -253,15 +253,70 @@ export function trendFromEma(price, ema20, ema50, ema200) {
 }
 
 /**
- * Voto técnico determinista: retroceso de al menos 0,25 ATR dentro de una
- * tendencia EMA estricta y fuerte (ADX >= 30), alineada con la temporalidad
- * mayor y con su RSI fuera de extremos. Devuelve COMPRAR, VENDER o ESPERAR.
+ * Voto técnico determinista. Regla general (cripto y 15m): retroceso de al
+ * menos 0,25 ATR dentro de una tendencia EMA estricta y fuerte (ADX >= 30),
+ * alineada con la temporalidad mayor y con su RSI fuera de extremos.
+ * Perfil de acciones, fondos e índices (Yahoo Finance): compras selectivas en
+ * retrocesos profundos con confirmación de la vela y ADX de la mayor fuerte;
+ * en 1d añade venta por RSI(14) >= 70 bajo la EMA200; en 4h y 1h no emite
+ * ventas. Devuelve COMPRAR, VENDER o ESPERAR.
  */
-export function technicalVote({ price, ema20, ema50, ema200, adx, atr, higherTrend = null, higherRsi = null } = {}) {
+export function technicalVote({
+  price,
+  ema20,
+  ema50,
+  ema200,
+  adx,
+  atr,
+  higherTrend = null,
+  higherRsi = null,
+  higherAdx = null,
+  rsi14 = null,
+  rangePos = null,
+  adxChange5 = null,
+  prevClose = null,
+  lastClose = null,
+  profile = 'crypto',
+  timeframe = null,
+} = {}) {
   const numbers = [price, ema20, ema50, ema200, adx, atr, higherRsi];
   if (!numbers.every((value) => typeof value === 'number' && Number.isFinite(value))) return 'ESPERAR';
   if (!(price > 0) || !(atr > 0) || adx < 30) return 'ESPERAR';
   if (higherTrend !== 'Alcista' && higherTrend !== 'Bajista') return 'ESPERAR';
+
+  if (profile === 'equity') {
+    const close = typeof lastClose === 'number' && Number.isFinite(lastClose) && lastClose > 0 ? lastClose : price;
+    const extension = (close - ema20) / atr;
+    const bullStack = ema20 > ema50 && ema50 > ema200;
+    const higherAdxOk = (min) => typeof higherAdx === 'number' && Number.isFinite(higherAdx) && higherAdx >= min;
+    const rangeHigh = typeof rangePos === 'number' && Number.isFinite(rangePos) && rangePos >= 0.5;
+
+    if (timeframe === '1d') {
+      if (
+        bullStack && higherTrend === 'Alcista' && higherRsi <= 70 && adx >= 30
+        && extension <= -1.0 && rangeHigh && higherAdxOk(30)
+      ) return 'COMPRAR';
+      if (typeof rsi14 === 'number' && Number.isFinite(rsi14) && rsi14 >= 70 && close < ema200) return 'VENDER';
+      return 'ESPERAR';
+    }
+    if (timeframe === '4h') {
+      if (
+        bullStack && higherTrend === 'Alcista' && higherRsi <= 70 && adx >= 30
+        && extension <= -1.0 && rangeHigh && higherAdxOk(25)
+        && typeof prevClose === 'number' && Number.isFinite(prevClose) && close > prevClose
+      ) return 'COMPRAR';
+      return 'ESPERAR';
+    }
+    if (timeframe === '1h') {
+      if (
+        bullStack && higherTrend === 'Alcista' && higherRsi <= 70 && adx >= 30
+        && extension <= -0.25 && higherAdxOk(25)
+        && typeof adxChange5 === 'number' && Number.isFinite(adxChange5) && adxChange5 > 6
+      ) return 'COMPRAR';
+      return 'ESPERAR';
+    }
+  }
+
   const extension = (price - ema20) / atr;
   if (higherTrend === 'Alcista') {
     return ema20 > ema50 && ema50 > ema200 && extension <= -0.25 && higherRsi <= 70 ? 'COMPRAR' : 'ESPERAR';
@@ -296,6 +351,9 @@ export function analyzeIndicators(candles, currentPrice) {
     atr14: null,
     atrPct: null,
     adx14: null,
+    adxChange5: null,
+    rangePos: null,
+    prevClose: null,
     volumeRatio: null,
     support: null,
     resistance: null,
@@ -315,7 +373,17 @@ export function analyzeIndicators(candles, currentPrice) {
   const macd = macdSeries(closes);
   const bb = bollinger(closes, 20, 2);
   const atr14 = atr(candles, 14);
-  const adx14 = adx(candles, 14);
+  const adxValues = adxSeries(candles, 14);
+  const adx14 = lastFinite(adxValues);
+  const lastIndex = candles.length - 1;
+  const lastCandle = candles[lastIndex];
+  const adxChange5 = lastIndex >= 5 && Number.isFinite(adxValues[lastIndex]) && Number.isFinite(adxValues[lastIndex - 5])
+    ? adxValues[lastIndex] - adxValues[lastIndex - 5]
+    : null;
+  const rangePos = lastCandle.high > lastCandle.low
+    ? (lastCandle.close - lastCandle.low) / (lastCandle.high - lastCandle.low)
+    : 0.5;
+  const prevClose = closes.length >= 2 ? closes[closes.length - 2] : null;
   const trend = trendFromEma(price, ema20, ema50, ema200);
 
   let volumeRatio = null;
@@ -345,6 +413,9 @@ export function analyzeIndicators(candles, currentPrice) {
     atr14,
     atrPct: atr14 !== null && price > 0 ? (atr14 / price) * 100 : null,
     adx14,
+    adxChange5,
+    rangePos,
+    prevClose,
     volumeRatio,
     support,
     resistance,

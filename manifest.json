@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Pulso AI — Señales de trading",
   "short_name": "Pulso AI",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "description": "Analiza criptomonedas, acciones, fondos e índices con IA, lee la pantalla y la vigila en vivo con avisos de compra y venta. Mide su porcentaje de acierto por motor y avisa de nuevas versiones. Motores: IA local, Gemini, Groq y OpenRouter.",
   "permissions": ["storage", "activeTab", "sidePanel", "notifications"],
   "optional_host_permissions": ["<all_urls>"],

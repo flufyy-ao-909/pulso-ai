@@ -8,10 +8,11 @@ import {
   fetchMarketData,
   fetchHigherTimeframeContext,
   buildMarketSnapshot,
+  technicalVoteForMarket,
   priceDecimals,
   MarketError,
 } from './src/market.js';
-import { summarizeIndicators, technicalVote } from './src/indicators.js';
+import { summarizeIndicators } from './src/indicators.js';
 import {
   getLocalAIStatus,
   prepareLocalAI,
@@ -817,16 +818,7 @@ function buildDisplayResult(market, aiResult, { higherContext = null } = {}) {
     sparkline: market.sparkline,
     indicators,
     closedCandles: market.closedCount,
-    technicalVote: technicalVote({
-      price: market.price,
-      ema20: indicators?.ema20,
-      ema50: indicators?.ema50,
-      ema200: indicators?.ema200,
-      adx: indicators?.adx14,
-      atr: indicators?.atr14,
-      higherTrend: higherContext?.tendencia_ema ?? null,
-      higherRsi: higherContext?.rsi14 ?? null,
-    }),
+    technicalVote: technicalVoteForMarket(market, higherContext),
     higherContext: higherContext
       ? { timeframe: higherContext.intervalo, trend: higherContext.tendencia_ema }
       : null,

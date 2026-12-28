@@ -666,12 +666,11 @@ export async function fetchHigherTimeframeContext(inputSymbol, timeframe = '1h',
   const last = closed[closed.length - 1];
   const ind = analyzeIndicators(closed, last.close);
   if (ind.trend === 'Sin datos') return null;
-  const r1 = (value) => (typeof value === 'number' && Number.isFinite(value) ? roundTo(value, 1) : null);
   return {
     intervalo: higherTimeframe,
     tendencia_ema: ind.trend,
-    rsi14: r1(ind.rsi14),
-    adx14: r1(ind.adx14),
+    rsi14: Number.isFinite(ind.rsi14) ? ind.rsi14 : null,
+    adx14: Number.isFinite(ind.adx14) ? ind.adx14 : null,
   };
 }
 
@@ -785,6 +784,32 @@ export async function fetchMarketData(inputSymbol, timeframe = '1h', options = {
 }
 
 /**
+ * Voto técnico del activo según su fuente (perfil de acciones/fondos/índices
+ * para Yahoo Finance; regla general para cripto y el resto).
+ */
+export function technicalVoteForMarket(market, higherContext = null) {
+  const ind = market.indicators || {};
+  return technicalVote({
+    price: market.price,
+    ema20: ind.ema20,
+    ema50: ind.ema50,
+    ema200: ind.ema200,
+    adx: ind.adx14,
+    atr: ind.atr14,
+    higherTrend: higherContext?.tendencia_ema ?? null,
+    higherRsi: higherContext?.rsi14 ?? null,
+    higherAdx: higherContext?.adx14 ?? null,
+    rsi14: ind.rsi14,
+    rangePos: ind.rangePos,
+    adxChange5: ind.adxChange5,
+    prevClose: ind.prevClose,
+    lastClose: ind.lastClose,
+    profile: market.source === SOURCE_YAHOO ? 'equity' : 'crypto',
+    timeframe: market.timeframe,
+  });
+}
+
+/**
  * Snapshot compacto que se envía a la IA. Sin datos personales.
  */
 export function buildMarketSnapshot(market, { higherContext = null } = {}) {
@@ -798,16 +823,7 @@ export function buildMarketSnapshot(market, { higherContext = null } = {}) {
   const macdPct = Number.isFinite(ind.macd?.histogram) && price > 0
     ? r3((ind.macd.histogram / price) * 100)
     : null;
-  const vote = technicalVote({
-    price,
-    ema20: ind.ema20,
-    ema50: ind.ema50,
-    ema200: ind.ema200,
-    adx: ind.adx14,
-    atr: ind.atr14,
-    higherTrend: higherContext?.tendencia_ema ?? null,
-    higherRsi: higherContext?.rsi14 ?? null,
-  });
+  const vote = technicalVoteForMarket(market, higherContext);
 
   return {
     par: market.pair,
