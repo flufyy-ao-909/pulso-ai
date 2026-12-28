@@ -112,6 +112,70 @@ export function atr(candles, period = 14) {
   return value;
 }
 
+export function atrSeries(candles, period = 14) {
+  const n = candles.length;
+  const out = new Array(n).fill(null);
+  if (n <= period) return out;
+  const trueRanges = [0];
+  for (let i = 1; i < n; i += 1) {
+    trueRanges.push(Math.max(
+      candles[i].high - candles[i].low,
+      Math.abs(candles[i].high - candles[i - 1].close),
+      Math.abs(candles[i].low - candles[i - 1].close),
+    ));
+  }
+  let value = mean(trueRanges.slice(1, period + 1));
+  out[period] = value;
+  for (let i = period + 1; i < n; i += 1) {
+    value = (value * (period - 1) + trueRanges[i]) / period;
+    out[i] = value;
+  }
+  return out;
+}
+
+export function adxSeries(candles, period = 14) {
+  const n = candles.length;
+  const out = new Array(n).fill(null);
+  if (n < 2 * period + 1) return out;
+  let trSmooth = 0;
+  let plusSmooth = 0;
+  let minusSmooth = 0;
+  const dxValues = [];
+  for (let i = 1; i < n; i += 1) {
+    const upMove = candles[i].high - candles[i - 1].high;
+    const downMove = candles[i - 1].low - candles[i].low;
+    const plusDm = upMove > downMove && upMove > 0 ? upMove : 0;
+    const minusDm = downMove > upMove && downMove > 0 ? downMove : 0;
+    const tr = Math.max(
+      candles[i].high - candles[i].low,
+      Math.abs(candles[i].high - candles[i - 1].close),
+      Math.abs(candles[i].low - candles[i - 1].close),
+    );
+    if (i <= period) {
+      trSmooth += tr;
+      plusSmooth += plusDm;
+      minusSmooth += minusDm;
+    } else {
+      trSmooth = trSmooth - trSmooth / period + tr;
+      plusSmooth = plusSmooth - plusSmooth / period + plusDm;
+      minusSmooth = minusSmooth - minusSmooth / period + minusDm;
+    }
+    if (i >= period) {
+      const plusDi = trSmooth === 0 ? 0 : (100 * plusSmooth) / trSmooth;
+      const minusDi = trSmooth === 0 ? 0 : (100 * minusSmooth) / trSmooth;
+      const sum = plusDi + minusDi;
+      const dx = sum === 0 ? 0 : (100 * Math.abs(plusDi - minusDi)) / sum;
+      dxValues.push(dx);
+      if (dxValues.length === period) {
+        out[i] = mean(dxValues);
+      } else if (dxValues.length > period) {
+        out[i] = ((out[i - 1] ?? out[i - 2]) * (period - 1) + dx) / period;
+      }
+    }
+  }
+  return out;
+}
+
 export function adx(candles, period = 14) {
   const n = candles.length;
   if (n < 2 * period + 1) return null;
@@ -189,16 +253,20 @@ export function trendFromEma(price, ema20, ema50, ema200) {
 }
 
 /**
- * Voto técnico determinista: sigue la tendencia EMA y exige fuerza (ADX) y
- * RSI fuera de extremos. Devuelve COMPRAR, VENDER o ESPERAR.
+ * Voto técnico determinista: retroceso de al menos 0,25 ATR dentro de una
+ * tendencia EMA estricta y fuerte (ADX >= 30), alineada con la temporalidad
+ * mayor y con su RSI fuera de extremos. Devuelve COMPRAR, VENDER o ESPERAR.
  */
-export function technicalVote({ price, ema20, ema50, ema200, rsi, adx } = {}) {
-  const trend = trendFromEma(price, ema20, ema50, ema200).label;
-  if (trend !== 'Alcista' && trend !== 'Bajista') return 'ESPERAR';
-  if (typeof adx !== 'number' || !Number.isFinite(adx) || adx < 25) return 'ESPERAR';
-  if (typeof rsi !== 'number' || !Number.isFinite(rsi)) return 'ESPERAR';
-  if (trend === 'Alcista') return rsi < 70 ? 'COMPRAR' : 'ESPERAR';
-  return rsi > 30 ? 'VENDER' : 'ESPERAR';
+export function technicalVote({ price, ema20, ema50, ema200, adx, atr, higherTrend = null, higherRsi = null } = {}) {
+  const numbers = [price, ema20, ema50, ema200, adx, atr, higherRsi];
+  if (!numbers.every((value) => typeof value === 'number' && Number.isFinite(value))) return 'ESPERAR';
+  if (!(price > 0) || !(atr > 0) || adx < 30) return 'ESPERAR';
+  if (higherTrend !== 'Alcista' && higherTrend !== 'Bajista') return 'ESPERAR';
+  const extension = (price - ema20) / atr;
+  if (higherTrend === 'Alcista') {
+    return ema20 > ema50 && ema50 > ema200 && extension <= -0.25 && higherRsi <= 70 ? 'COMPRAR' : 'ESPERAR';
+  }
+  return ema20 < ema50 && ema50 < ema200 && extension >= 0.25 && higherRsi >= 30 ? 'VENDER' : 'ESPERAR';
 }
 
 function changePct(values, lookback) {

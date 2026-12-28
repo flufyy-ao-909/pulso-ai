@@ -2,8 +2,8 @@
  * Medición de aciertos: backtest histórico sobre velas de Binance y
  * registro de las señales reales de la IA comparadas con el precio posterior.
  */
-import { emaSeries, rsiSeries, adx as adxCalc, technicalVote } from './indicators.js';
-import { TIMEFRAMES, MarketError, fetchKlines } from './market.js';
+import { emaSeries, rsiSeries, adxSeries, atrSeries, trendFromEma, technicalVote } from './indicators.js';
+import { TIMEFRAMES, HIGHER_TIMEFRAMES, MarketError, fetchKlines } from './market.js';
 import { readSignals, writeSignals } from './storage.js';
 
 export { technicalVote } from './indicators.js';
@@ -22,17 +22,11 @@ export const TIMEFRAME_MS = {
   '1d': 24 * 60 * 60 * 1000,
 };
 
-export const BACKTEST_RULE_TEXT = 'Regla técnica: tendencia alcista o bajista según EMA 20/50/200 y precio, ADX(14) ≥ 25 y RSI(14) fuera de extremos (compra con RSI < 70; venta con RSI > 30). Acierto = el cierre N velas después se movió en la dirección de la señal. Sin comisiones ni deslizamiento.';
+export const BACKTEST_RULE_TEXT = 'Regla técnica: tendencia EMA 20/50/200 estricta, ADX(14) ≥ 30, retroceso de al menos 0,25 ATR desde la EMA20 y temporalidad mayor alineada (RSI de la mayor ≤ 70 en compra o ≥ 30 en venta; en 1d se usa la semanal). Acierto = el cierre N velas después se movió en la dirección de la señal. Sin comisiones ni deslizamiento.';
 
 const MIN_BACKTEST_CANDLES = 230;
 const BACKTEST_START_INDEX = 200;
-const ADX_WINDOW = 240;
 const MAX_SIGNALS = 200;
-
-function adxAt(candles, index, period = 14) {
-  const from = Math.max(0, index - ADX_WINDOW + 1);
-  return adxCalc(candles.slice(from, index + 1), period);
-}
 
 function round1(value) {
   return Math.round(value * 10) / 10;
@@ -46,7 +40,7 @@ function rateOf(wins, total) {
  * Backtest puro. Recibe velas cerradas y evalúa la regla técnica en cada vela.
  * Una operación entra al cierre de la vela i y se compara con el cierre de i + horizonte.
  */
-export function evaluateBacktest(candles, { timeframe = '1h', horizonCandles } = {}) {
+export function evaluateBacktest(candles, { timeframe = '1h', horizonCandles, higherCandles } = {}) {
   const horizon = Number.isInteger(horizonCandles) && horizonCandles > 0
     ? horizonCandles
     : (EVAL_HORIZONS[timeframe]?.candles || 24);
@@ -74,7 +68,34 @@ export function evaluateBacktest(candles, { timeframe = '1h', horizonCandles } =
   const ema20 = emaSeries(closes, 20);
   const ema50 = emaSeries(closes, 50);
   const ema200 = emaSeries(closes, 200);
-  const rsi = rsiSeries(closes, 14);
+  const adxValues = adxSeries(list, 14);
+  const atrValues = atrSeries(list, 14);
+
+  // Alinea la temporalidad mayor usando solo velas ya cerradas en cada vela base.
+  const higherList = Array.isArray(higherCandles) ? higherCandles : [];
+  const higherTrendAt = new Array(list.length).fill(null);
+  const higherRsiAt = new Array(list.length).fill(null);
+  if (higherList.length >= 200) {
+    const hCloses = higherList.map((candle) => candle.close);
+    const hEma20 = emaSeries(hCloses, 20);
+    const hEma50 = emaSeries(hCloses, 50);
+    const hEma200 = emaSeries(hCloses, 200);
+    const hRsi = rsiSeries(hCloses, 14);
+    const hTrend = hCloses.map((close, index) => trendFromEma(close, hEma20[index], hEma50[index], hEma200[index]).label);
+    let h = -1;
+    for (let i = 0; i < list.length; i += 1) {
+      const baseCloseTime = list[i].closeTime || list[i].time;
+      while (h + 1 < higherList.length && (higherList[h + 1].closeTime || higherList[h + 1].time) <= baseCloseTime) {
+        h += 1;
+      }
+      if (h < 0) continue;
+      const label = hTrend[h];
+      if ((label === 'Alcista' || label === 'Bajista') && Number.isFinite(hRsi[h])) {
+        higherTrendAt[i] = label;
+        higherRsiAt[i] = hRsi[h];
+      }
+    }
+  }
 
   let wins = 0;
   let losses = 0;
@@ -97,8 +118,10 @@ export function evaluateBacktest(candles, { timeframe = '1h', horizonCandles } =
       ema20: ema20[i],
       ema50: ema50[i],
       ema200: ema200[i],
-      rsi: rsi[i],
-      adx: adxAt(list, i),
+      adx: adxValues[i],
+      atr: atrValues[i],
+      higherTrend: higherTrendAt[i],
+      higherRsi: higherRsiAt[i],
     });
     if (signal === 'ESPERAR') {
       neutralSignals += 1;
@@ -143,23 +166,30 @@ export async function runBacktest(inputSymbol, timeframe = '1h', { fetchImpl, li
   if (!TIMEFRAMES.includes(timeframe) || !EVAL_HORIZONS[timeframe]) {
     throw new MarketError('La temporalidad seleccionada no es válida.', 'INVALID_TIMEFRAME');
   }
-  const data = await fetchKlines(inputSymbol, timeframe, { fetchImpl, limit, bases, timeoutMs });
+  const higherTimeframe = HIGHER_TIMEFRAMES[timeframe];
+  const [data, higherData] = await Promise.all([
+    fetchKlines(inputSymbol, timeframe, { fetchImpl, limit, bases, timeoutMs }),
+    fetchKlines(inputSymbol, higherTimeframe, { fetchImpl, limit: 1000, bases, timeoutMs }),
+  ]);
   // La última vela puede estar abierta: solo se usan velas cerradas.
   const closed = data.candles.slice(0, -1);
+  const higherClosed = higherData.candles.slice(0, -1);
   if (closed.length < MIN_BACKTEST_CANDLES) {
     throw new MarketError(
       `Binance solo devolvió ${closed.length} velas cerradas para ${data.pair}. Prueba otro activo o temporalidad.`,
       'INSUFFICIENT_DATA',
     );
   }
-  const metrics = evaluateBacktest(closed, { timeframe });
+  const metrics = evaluateBacktest(closed, { timeframe, higherCandles: higherClosed });
   return {
     ...metrics,
     symbol: data.symbol,
     pair: data.pair,
     timeframe,
+    higherTimeframe,
     horizonLabel: EVAL_HORIZONS[timeframe].label,
     totalCandles: closed.length,
+    higherCandles: higherClosed.length,
     source: 'Binance spot',
   };
 }

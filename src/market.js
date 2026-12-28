@@ -1,12 +1,14 @@
 import { analyzeIndicators, roundTo, technicalVote } from './indicators.js';
 
 export const TIMEFRAMES = ['15m', '1h', '4h', '1d'];
-export const HIGHER_TIMEFRAMES = { '15m': '1h', '1h': '4h', '4h': '1d', '1d': null };
+export const HIGHER_TIMEFRAMES = { '15m': '1h', '1h': '4h', '4h': '1d', '1d': '1w' };
+const FETCH_TIMEFRAMES = [...TIMEFRAMES, '1w'];
 export const TIME_LABELS = {
   '15m': '15 min',
   '1h': '1 hora',
   '4h': '4 horas',
   '1d': '1 día',
+  '1w': '1 semana',
 };
 
 const QUOTE_ASSETS = [
@@ -156,7 +158,7 @@ function positiveNumber(value) {
  */
 export async function fetchKlines(inputSymbol, timeframe = '1h', options = {}) {
   const symbol = normalizeSymbol(inputSymbol);
-  if (!TIMEFRAMES.includes(timeframe)) {
+  if (!FETCH_TIMEFRAMES.includes(timeframe)) {
     throw new MarketError('La temporalidad seleccionada no es válida.', 'INVALID_TIMEFRAME');
   }
   const fetchImpl = options.fetchImpl || fetch;
@@ -197,8 +199,9 @@ export async function fetchKlines(inputSymbol, timeframe = '1h', options = {}) {
 }
 
 /**
- * Contexto de tendencia de una temporalidad mayor. Si el análisis ya es diario,
- * devuelve null. Un fallo aquí no debe impedir el análisis principal.
+ * Contexto de tendencia de la temporalidad mayor (1h, 4h, 1d o semanal para 1d).
+ * Devuelve null si no hay datos suficientes. Un fallo aquí no debe impedir el
+ * análisis principal.
  */
 export async function fetchHigherTimeframeContext(inputSymbol, timeframe = '1h', options = {}) {
   const higherTimeframe = HIGHER_TIMEFRAMES[timeframe];
@@ -206,20 +209,19 @@ export async function fetchHigherTimeframeContext(inputSymbol, timeframe = '1h',
   const fetchImpl = options.fetchImpl || fetch;
   const bases = options.bases || BINANCE_BASES;
   const timeoutMs = options.timeoutMs || 10000;
-  const data = await fetchKlines(inputSymbol, higherTimeframe, { fetchImpl, bases, timeoutMs, limit: 300 });
+  const limit = higherTimeframe === '1w' ? 1000 : 300;
+  const data = await fetchKlines(inputSymbol, higherTimeframe, { fetchImpl, bases, timeoutMs, limit });
   const closed = data.candles.slice(0, -1);
   if (closed.length < 60) return null;
   const last = closed[closed.length - 1];
   const ind = analyzeIndicators(closed, last.close);
-  const r2 = (value) => (typeof value === 'number' && Number.isFinite(value) ? roundTo(value, 2) : null);
+  if (ind.trend === 'Sin datos') return null;
   const r1 = (value) => (typeof value === 'number' && Number.isFinite(value) ? roundTo(value, 1) : null);
   return {
     intervalo: higherTimeframe,
     tendencia_ema: ind.trend,
-    precio_vs_ema200_pct: ind.ema200 ? r2(((last.close - ind.ema200) / ind.ema200) * 100) : null,
     rsi14: r1(ind.rsi14),
     adx14: r1(ind.adx14),
-    cambio_30_velas_pct: r2(ind.change30Pct),
   };
 }
 
@@ -307,56 +309,43 @@ export function buildMarketSnapshot(market, { higherContext = null } = {}) {
   const rp = (value) => (typeof value === 'number' && Number.isFinite(value) ? roundPrice(value, price) : null);
   const r2 = (value) => (typeof value === 'number' && Number.isFinite(value) ? roundTo(value, 2) : null);
   const r1 = (value) => (typeof value === 'number' && Number.isFinite(value) ? roundTo(value, 1) : null);
+  const r3 = (value) => (typeof value === 'number' && Number.isFinite(value) ? roundTo(value, 3) : null);
+  const emaPct = (ema) => (Number.isFinite(ema) && ema > 0 ? r2(((price - ema) / ema) * 100) : null);
+  const macdPct = Number.isFinite(ind.macd?.histogram) && price > 0
+    ? r3((ind.macd.histogram / price) * 100)
+    : null;
+  const vote = technicalVote({
+    price,
+    ema20: ind.ema20,
+    ema50: ind.ema50,
+    ema200: ind.ema200,
+    adx: ind.adx14,
+    atr: ind.atr14,
+    higherTrend: higherContext?.tendencia_ema ?? null,
+    higherRsi: higherContext?.rsi14 ?? null,
+  });
 
   return {
     par: market.pair,
-    intervalo: market.timeframe,
-    precio_actual: rp(price),
-    variacion_24h_pct: r2(market.change24hPct),
-    velas_cerradas: ind.closedCandles,
-    maximo_24h: rp(market.high24h),
-    minimo_24h: rp(market.low24h),
-    voto_tecnico: technicalVote({
-      price,
-      ema20: ind.ema20,
-      ema50: ind.ema50,
-      ema200: ind.ema200,
-      rsi: ind.rsi14,
-      adx: ind.adx14,
-    }),
-    contexto_tendencia_mayor: higherContext || null,
-    indicadores: {
-      rsi14: r1(ind.rsi14),
-      macd: {
-        linea: rp(ind.macd?.line),
-        senal: rp(ind.macd?.signal),
-        histograma: rp(ind.macd?.histogram),
-      },
-      ema20: rp(ind.ema20),
-      ema50: rp(ind.ema50),
-      ema200: rp(ind.ema200),
-      tendencia_ema: ind.trend,
-      bollinger: ind.bollinger ? {
-        superior: rp(ind.bollinger.upper),
-        media: rp(ind.bollinger.middle),
-        inferior: rp(ind.bollinger.lower),
-        porcentaje_b: r1(ind.bollinger.percentB),
-      } : null,
-      atr14: rp(ind.atr14),
-      atr_pct: r2(ind.atrPct),
-      adx14: r1(ind.adx14),
-      volumen_ultimo_vs_promedio20: ind.volumeRatio === null ? null : r2(ind.volumeRatio),
-      soporte_50_velas: rp(ind.support),
-      resistencia_50_velas: rp(ind.resistance),
-      cambio_7_velas_pct: r2(ind.change7Pct),
-      cambio_30_velas_pct: r2(ind.change30Pct),
-    },
-    ultimas_8_velas: (market.lastClosedCandles || []).slice(-8).map((candle) => ({
-      apertura: rp(candle.open),
-      maximo: rp(candle.high),
-      minimo: rp(candle.low),
-      cierre: rp(candle.close),
-      volumen: r2(candle.volume),
-    })),
+    tf: market.timeframe,
+    precio: rp(price),
+    var24h: r2(market.change24hPct),
+    voto: vote,
+    mayor: higherContext ? {
+      tf: higherContext.intervalo,
+      tendencia: higherContext.tendencia_ema,
+      rsi: r1(higherContext.rsi14),
+      adx: r1(higherContext.adx14),
+    } : null,
+    rsi: r1(ind.rsi14),
+    adx: r1(ind.adx14),
+    atr_pct: r2(ind.atrPct),
+    macd_hist_pct: macdPct,
+    ema20_pct: emaPct(ind.ema20),
+    ema50_pct: emaPct(ind.ema50),
+    ema200_pct: emaPct(ind.ema200),
+    vol_ratio: ind.volumeRatio === null ? null : r2(ind.volumeRatio),
+    soporte: rp(ind.support),
+    resistencia: rp(ind.resistance),
   };
 }

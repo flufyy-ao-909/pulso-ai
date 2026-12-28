@@ -798,8 +798,10 @@ function buildDisplayResult(market, aiResult, { higherContext = null } = {}) {
       ema20: indicators?.ema20,
       ema50: indicators?.ema50,
       ema200: indicators?.ema200,
-      rsi: indicators?.rsi14,
       adx: indicators?.adx14,
+      atr: indicators?.atr14,
+      higherTrend: higherContext?.tendencia_ema ?? null,
+      higherRsi: higherContext?.rsi14 ?? null,
     }),
     higherContext: higherContext
       ? { timeframe: higherContext.intervalo, trend: higherContext.tendencia_ema }

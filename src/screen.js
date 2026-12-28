@@ -41,9 +41,9 @@ export function dataUrlToBlob(dataUrl) {
 
 async function downscaleInBrowser(dataUrl, originalBlob, originalMime, options) {
   const {
-    maxSide = 1920,
-    quality = 0.84,
-    maxBytesBeforeRecompress = 900000,
+    maxSide = 1280,
+    quality = 0.8,
+    maxBytesBeforeRecompress = 600000,
   } = options;
 
   if (typeof document === 'undefined' || typeof createImageBitmap !== 'function') {
