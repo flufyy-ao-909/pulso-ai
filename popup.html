@@ -51,7 +51,7 @@
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/>
           </svg>
-          <input id="asset-input" name="asset" type="text" placeholder="BTC, ETH, SOL…" autocomplete="off" spellcheck="false" maxlength="20" aria-describedby="asset-hint">
+          <input id="asset-input" name="asset" type="text" placeholder="BTC, NVDA, SP500…" autocomplete="off" spellcheck="false" maxlength="20" aria-describedby="asset-hint">
           <span class="input-suffix" id="quote-suffix">USDT</span>
         </div>
       </div>
@@ -62,6 +62,9 @@
         <button class="chip" type="button" data-asset="SOL">SOL</button>
         <button class="chip" type="button" data-asset="BNB">BNB</button>
         <button class="chip" type="button" data-asset="XRP">XRP</button>
+        <button class="chip" type="button" data-asset="NVDA">NVDA</button>
+        <button class="chip" type="button" data-asset="SP500">SP500</button>
+        <button class="chip" type="button" data-asset="SPY">SPY</button>
       </div>
 
       <div class="field">
@@ -96,7 +99,7 @@
         </svg>
         <span>Vigilar pantalla en vivo</span>
       </button>
-      <p class="hint" id="asset-hint">Pares de Binance. «Leer pantalla» analiza una vez; «Vigilar pantalla en vivo» abre un panel que avisa de COMPRAR o VENDER.</p>
+      <p class="hint" id="asset-hint">Cripto (Binance) y acciones, fondos o índices (Yahoo Finance): BTC, NVDA, SP500, SPY… «Leer pantalla» analiza una vez; «Vigilar pantalla en vivo» abre un panel que avisa de COMPRAR o VENDER.</p>
       <button class="accuracy-link" id="open-accuracy" type="button">
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4"/><path d="M12 1.5v4M12 18.5v4M1.5 12h4M18.5 12h4"/>
@@ -112,7 +115,7 @@
         <div class="loading-orbit" aria-hidden="true"><span></span></div>
         <div class="loading-copy">
           <strong id="loading-title">Analizando el mercado…</strong>
-          <span id="loading-stage">Obteniendo datos de Binance…</span>
+          <span id="loading-stage">Obteniendo datos del mercado…</span>
         </div>
       </div>
       <div class="progress" id="loading-progress" hidden><div class="progress-bar" id="loading-progress-bar"></div></div>
@@ -160,7 +163,7 @@
           </div>
           <div class="market-right">
             <span class="change-pill" id="res-change">—</span>
-            <span class="source-line">Binance spot</span>
+            <span class="source-line" id="res-source">Binance spot</span>
           </div>
         </div>
         <div class="sparkline" id="res-sparkline" aria-hidden="true"></div>
@@ -252,7 +255,7 @@
       </div>
       <div class="accuracy-hero">
         <div class="accuracy-main"><strong id="backtest-rate">—</strong><span>de acierto</span></div>
-        <p class="accuracy-sub" id="backtest-summary">Calculando con velas históricas de Binance…</p>
+        <p class="accuracy-sub" id="backtest-summary">Calculando con velas históricas…</p>
       </div>
       <div class="accuracy-split" id="backtest-split" hidden>
         <div class="accuracy-mini"><span>COMPRAR</span><strong id="backtest-buy">—</strong><small id="backtest-buy-detail"></small></div>
@@ -452,9 +455,9 @@
 
     <div class="privacy-note">
       <strong>Privacidad y datos</strong>
-      <p>Los precios vienen de la API pública de Binance. Tus claves de Gemini, Groq y OpenRouter se guardan en el almacenamiento local de la extensión y solo se envían a su proveedor. Con la IA local, el análisis no sale de tu equipo. Al analizar o leer la pantalla, los datos solo se envían al proveedor del motor elegido; las capturas nunca se guardan en la caché. En el seguimiento en vivo, la captura se envía al proveedor solo mientras el panel está activo y tú lo inicias; al detenerlo o cerrar el panel, se deja de capturar. El registro de señales para medir aciertos se guarda solo en este navegador. Al abrir el popup se consulta la última versión pública en GitHub; no se envía ningún dato tuyo.</p>
+      <p>Los precios de criptomonedas vienen de la API pública de Binance y los de acciones, fondos e índices, de Yahoo Finance. Tus claves de Gemini, Groq y OpenRouter se guardan en el almacenamiento local de la extensión y solo se envían a su proveedor. Con la IA local, el análisis no sale de tu equipo. Al analizar o leer la pantalla, los datos solo se envían al proveedor del motor elegido; las capturas nunca se guardan en la caché. En el seguimiento en vivo, la captura se envía al proveedor solo mientras el panel está activo y tú lo inicias; al detenerlo o cerrar el panel, se deja de capturar. El registro de señales para medir aciertos se guarda solo en este navegador. Al abrir el popup se consulta la última versión pública en GitHub; no se envía ningún dato tuyo.</p>
     </div>
-    <p class="version-line">Pulso AI 1.7.0</p>
+    <p class="version-line">Pulso AI 1.8.0</p>
   </section>
 </div>
 

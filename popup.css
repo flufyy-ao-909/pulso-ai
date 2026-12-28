@@ -190,7 +190,7 @@ html.preview .app {
   flex: none;
 }
 .input-suffix::before { content: "/"; color: var(--muted-2); margin-right: 3px; }
-.chips { display: flex; gap: 6px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip {
   flex: 1;
   height: 28px;

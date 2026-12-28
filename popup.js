@@ -2,6 +2,7 @@ import { getSettings, saveSettings, readCache, writeCache, readSignals } from '.
 import {
   TIME_LABELS,
   normalizeSymbol,
+  isYahooSymbol,
   detectQuote,
   pairParts,
   fetchMarketData,
@@ -88,6 +89,7 @@ const els = {
   resScreenDesc: $('res-screen-desc'),
   resScreenNote: $('res-screen-note'),
   resPair: $('res-pair'),
+  resSource: $('res-source'),
   resTimeframe: $('res-timeframe'),
   resPrice: $('res-price'),
   resQuote: $('res-quote'),
@@ -353,23 +355,44 @@ function providerDisplay(provider, vision = false) {
 /* ------------------------------------------------------------------ */
 
 function updateQuoteSuffix() {
-  const compact = els.assetInput.value.trim().toUpperCase().replace(/[\s/_-]+/g, '');
-  if (!/^[A-Z0-9]{2,20}$/.test(compact)) {
+  const raw = els.assetInput.value.trim();
+  if (!raw) {
     els.quoteSuffix.hidden = true;
     return;
   }
+  let symbol;
+  try {
+    symbol = normalizeSymbol(raw);
+  } catch {
+    els.quoteSuffix.hidden = true;
+    return;
+  }
+  if (isYahooSymbol(symbol)) {
+    els.quoteSuffix.textContent = pairParts(symbol).quote;
+    els.quoteSuffix.hidden = false;
+    return;
+  }
+  els.quoteSuffix.textContent = 'USDT';
+  const compact = raw.toUpperCase().replace(/[\s/_-]+/g, '');
   els.quoteSuffix.hidden = Boolean(detectQuote(compact));
 }
 
 function updateChipActive() {
-  let base = null;
+  let normalized = null;
   try {
-    base = pairParts(normalizeSymbol(els.assetInput.value)).base;
+    normalized = normalizeSymbol(els.assetInput.value);
   } catch {
-    base = null;
+    normalized = null;
   }
   els.chips.forEach((chip) => {
-    const active = chip.dataset.asset === base;
+    let active = false;
+    if (normalized) {
+      try {
+        active = normalizeSymbol(chip.dataset.asset) === normalized;
+      } catch {
+        active = false;
+      }
+    }
     chip.classList.toggle('is-active', active);
     chip.setAttribute('aria-pressed', active ? 'true' : 'false');
   });
@@ -783,6 +806,7 @@ function buildDisplayResult(market, aiResult, { higherContext = null } = {}) {
     version: 1,
     symbol: market.symbol,
     pair: market.pair,
+    source: market.source || 'Binance spot',
     baseAsset: market.baseAsset,
     quoteAsset: market.quoteAsset,
     timeframe: market.timeframe,
@@ -817,8 +841,10 @@ function buildDisplayResult(market, aiResult, { higherContext = null } = {}) {
 }
 
 function isCacheFresh(cache, providerKind, symbol, timeframe) {
-  return Boolean(cache)
-    && cache.symbol === symbol
+  const yahooFallback = symbol.endsWith('USDT') ? `Y:${symbol.slice(0, -4)}` : null;
+  const sameSymbol = Boolean(cache)
+    && (cache.symbol === symbol || (yahooFallback !== null && cache.symbol === yahooFallback));
+  return sameSymbol
     && cache.timeframe === timeframe
     && cache.provider?.kind === providerKind
     && Date.now() - Number(cache.analyzedAt || 0) < CACHE_TTL_MS;
@@ -866,7 +892,7 @@ async function runAnalysis({ manual = true } = {}) {
       }
     }
 
-    setStage('Obteniendo datos de Binance…', null);
+    setStage(isYahooSymbol(symbol) ? 'Obteniendo datos de Yahoo Finance…' : 'Obteniendo datos del mercado…', null);
     await yieldToPaint();
     const [market, higherContext] = await Promise.all([
       fetchMarketData(symbol, state.timeframe),
@@ -1161,6 +1187,7 @@ function showResult(result, { fromCache = false } = {}) {
 
   if (!isScreen) {
     els.resPair.textContent = result.pair;
+    els.resSource.textContent = result.source || 'Binance spot';
     els.resTimeframe.textContent = TIME_LABELS[result.timeframe] || result.timeframe;
     els.resPrice.textContent = formatPriceLocal(result.price);
     els.resQuote.textContent = result.quoteAsset;
@@ -1278,7 +1305,7 @@ function renderBacktestLoading(symbol, timeframe) {
   els.backtestCard.classList.remove('is-muted');
   els.backtestContext.textContent = `${pairParts(symbol).pair} · ${TIME_LABELS[timeframe] || timeframe}`;
   els.backtestRate.textContent = '—';
-  els.backtestSummary.textContent = 'Calculando con velas históricas de Binance…';
+  els.backtestSummary.textContent = 'Calculando con velas históricas…';
   els.backtestSplit.hidden = true;
   els.backtestNote.textContent = '';
   els.backtestMeta.textContent = '';
@@ -1307,7 +1334,7 @@ function renderBacktestResult(result) {
   els.backtestSellDetail.textContent = `${result.sell.wins}/${result.sell.trades} aciertos`;
   els.backtestHold.textContent = String(result.neutralSignals);
   els.backtestNote.textContent = `${BACKTEST_RULE_TEXT} Horizonte: ${result.horizonCandles} velas (${result.horizonLabel}). Mide esta regla técnica con los indicadores que recibe la IA; no es el resultado de la IA.`;
-  els.backtestMeta.textContent = `${result.totalCandles} velas cerradas · ${result.candlesEvaluated} evaluadas · ${formatShortDate(result.periodStart)} → ${formatShortDate(result.periodEnd)} · ${result.pair} ${result.timeframe}`;
+  els.backtestMeta.textContent = `${result.totalCandles} velas cerradas · ${result.candlesEvaluated} evaluadas · ${formatShortDate(result.periodStart)} → ${formatShortDate(result.periodEnd)} · ${result.pair} ${result.timeframe} · ${result.source || 'Binance spot'}`;
 }
 
 function renderEngineStats(stats) {
@@ -1373,7 +1400,7 @@ function renderSignalsCard(records = state.signalsSnapshot) {
     if (record.status === 'pendiente') {
       item.append(createEl('div', 'log-detail', `Entrada ${formatPriceLocal(record.entryPrice)} · vence ${formatShortDate(record.dueAt)}`));
     } else if (record.status === 'descartada') {
-      item.append(createEl('div', 'log-detail', 'No se pudo comprobar este par en Binance. No cuenta.'));
+      item.append(createEl('div', 'log-detail', 'No se pudo comprobar este activo en su fuente de datos. No cuenta.'));
     } else {
       const change = typeof record.changePct === 'number' && Number.isFinite(record.changePct)
         ? formatPercent(record.changePct)

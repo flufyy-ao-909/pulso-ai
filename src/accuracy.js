@@ -1,6 +1,7 @@
 /**
- * Medición de aciertos: backtest histórico sobre velas de Binance y
- * registro de las señales reales de la IA comparadas con el precio posterior.
+ * Medición de aciertos: backtest histórico sobre velas de Binance (cripto) y
+ * Yahoo Finance (acciones, fondos e índices) y registro de las señales reales
+ * de la IA comparadas con el precio posterior.
  */
 import { emaSeries, rsiSeries, adxSeries, atrSeries, trendFromEma, technicalVote } from './indicators.js';
 import { TIMEFRAMES, HIGHER_TIMEFRAMES, MarketError, fetchKlines } from './market.js';
@@ -160,7 +161,7 @@ export function evaluateBacktest(candles, { timeframe = '1h', horizonCandles, hi
 }
 
 /**
- * Descarga velas históricas de Binance y ejecuta el backtest.
+ * Descarga velas históricas del activo (Binance o Yahoo Finance) y ejecuta el backtest.
  */
 export async function runBacktest(inputSymbol, timeframe = '1h', { fetchImpl, limit = 1000, bases, timeoutMs } = {}) {
   if (!TIMEFRAMES.includes(timeframe) || !EVAL_HORIZONS[timeframe]) {
@@ -176,7 +177,7 @@ export async function runBacktest(inputSymbol, timeframe = '1h', { fetchImpl, li
   const higherClosed = higherData.candles.slice(0, -1);
   if (closed.length < MIN_BACKTEST_CANDLES) {
     throw new MarketError(
-      `Binance solo devolvió ${closed.length} velas cerradas para ${data.pair}. Prueba otro activo o temporalidad.`,
+      `${data.source} solo devolvió ${closed.length} velas cerradas para ${data.pair}. Prueba otro activo o temporalidad.`,
       'INSUFFICIENT_DATA',
     );
   }
@@ -190,7 +191,7 @@ export async function runBacktest(inputSymbol, timeframe = '1h', { fetchImpl, li
     horizonLabel: EVAL_HORIZONS[timeframe].label,
     totalCandles: closed.length,
     higherCandles: higherClosed.length,
-    source: 'Binance spot',
+    source: data.source,
   };
 }
 
@@ -273,8 +274,9 @@ export async function registerSignal(result, { read = readSignals, write = write
 }
 
 /**
- * Resuelve las señales pendientes cuyo horizonte ya venció usando velas de Binance.
- * Un acierto es un movimiento del precio en la dirección de la señal.
+ * Resuelve las señales pendientes cuyo horizonte ya venció usando velas de su
+ * fuente de datos (Binance o Yahoo Finance). Un acierto es un movimiento del
+ * precio en la dirección de la señal.
  */
 export async function resolvePendingSignals({
   now = Date.now(),

@@ -1,12 +1,12 @@
 # Pulso AI
 
-Extensión de Chrome y Edge que analiza criptomonedas con inteligencia artificial y estima cuándo **comprar**, **vender** o **esperar**. Los precios salen de la API pública de Binance.
+Extensión de Chrome y Edge que analiza criptomonedas, acciones, fondos e índices con inteligencia artificial y estima cuándo **comprar**, **vender** o **esperar**. Los precios de cripto salen de la API pública de Binance y los de acciones, fondos e índices, de Yahoo Finance.
 
 > Solo fines educativos. Pulso AI estima probabilidades con datos históricos; no garantiza resultados ni es asesoría financiera. No ejecuta órdenes ni toca tus fondos.
 
 ## Funciones
 
-- Datos públicos de Binance: precio, variación 24 h, volumen, 300 velas y contexto de tendencia de una temporalidad mayor (1h para 15m, 4h para 1h, 1d para 4h y semanal para 1d cuando hay historial suficiente).
+- Datos públicos: Binance para cripto y Yahoo Finance para acciones, fondos e índices (por ejemplo `NVDA`, `SPY`, `SP500`, `^GSPC`, `^IBEX` o `SAN.MC`). Incluye precio, variación, volumen, 300 velas y contexto de tendencia de una temporalidad mayor (1h para 15m, 4h para 1h, 1d para 4h y semanal para 1d cuando hay historial suficiente). En acciones, fondos e índices, las velas de 4 h se construyen agrupando velas de 1 h de cada sesión de mercado.
 - Indicadores calculados en local: RSI(14), MACD(12, 26, 9), EMA 20/50/200, Bollinger(20, 2), ATR(14), ADX(14), volumen relativo, soporte y resistencia.
 - Señal de la IA: **COMPRAR**, **VENDER** o **ESPERAR**, con confianza estimada, resumen, motivos y riesgos. La IA recibe un snapshot compacto con el voto técnico determinista y la tendencia de la temporalidad mayor.
 - Plan sugerido: entrada, objetivo, stop loss y relación riesgo/beneficio. El plan se descarta si los niveles no son coherentes o si la relación riesgo/beneficio es menor que 1.
@@ -14,7 +14,7 @@ Extensión de Chrome y Edge que analiza criptomonedas con inteligencia artificia
 - **Leer pantalla**: captura la pestaña visible, detecta si hay un gráfico y lo analiza con visión. Si la pantalla no es de trading, lo indica sin forzar una señal.
 - **Seguimiento en vivo**: abre un panel lateral que permanece visible mientras navegas. Mira la pestaña activa cada 15, 30 o 60 segundos y avisa en el panel, con una notificación y un sonido opcional cuando aparece una señal de COMPRAR o VENDER o cambia la señal. Requiere un permiso de captura que se pide al iniciar y se puede detener en cualquier momento.
 - **Aviso de actualización**: al abrir el popup consulta la última release pública de Pulso AI en GitHub (como máximo una vez por hora). Si hay una versión más nueva, muestra un diálogo con la versión disponible, un botón para descargar el ZIP y los pasos para recargar la extensión. El botón **Más tarde** lo oculta durante 24 horas.
-- **Aciertos**: porcentaje medido de dos formas: un backtest histórico sobre velas de Binance (regla de retroceso en tendencia fuerte con temporalidad mayor) y un registro de las señales reales de la IA comparadas con el precio posterior. Incluye un desglose de efectividad por motor y modelo.
+- **Aciertos**: porcentaje medido de dos formas: un backtest histórico sobre velas del activo (Binance o Yahoo Finance) con la regla de retroceso en tendencia fuerte y temporalidad mayor, y un registro de las señales reales de la IA comparadas con el precio posterior. Incluye un desglose de efectividad por motor y modelo.
 - Caché de 2 minutos para no repetir llamadas a la IA al reabrir el popup. Las capturas de pantalla nunca se guardan.
 - Cuatro motores de IA:
   - **IA local**: Gemini Nano en Chrome, gratis y en tu equipo.
@@ -26,7 +26,7 @@ Extensión de Chrome y Edge que analiza criptomonedas con inteligencia artificia
 
 ### Desde una release
 
-1. Descarga `pulso-ai-v1.7.0.zip` desde la página de releases.
+1. Descarga `pulso-ai-v1.8.0.zip` desde la página de releases.
 2. Descomprime el archivo.
 3. Abre `chrome://extensions` o `edge://extensions`.
 4. Activa el **modo desarrollador**.
@@ -42,9 +42,9 @@ Extensión de Chrome y Edge que analiza criptomonedas con inteligencia artificia
 ## Cómo se usa
 
 1. Abre el popup de Pulso AI.
-2. Escribe un activo (`BTC`, `ETH`, `SOL`, `PEPE/USDT`…) o pulsa una moneda rápida.
+2. Escribe un activo (`BTC`, `ETH`, `PEPE/USDT`, `NVDA`, `SPY`, `SP500`, `SAN.MC`…) o pulsa un acceso rápido. Los tickers europeos pueden necesitar el sufijo del mercado (por ejemplo `SAN.MC` o `ITX.MC`).
 3. Elige la temporalidad.
-4. Pulsa **Analizar con IA** para analizar el par con datos de Binance.
+4. Pulsa **Analizar con IA** para analizar el activo con su fuente de datos: Binance para cripto y Yahoo Finance para acciones, fondos e índices.
 
 ### Leer pantalla
 
@@ -82,8 +82,8 @@ La extensión se carga descomprimida, así que el navegador no la actualiza sola
 
 Pulsa **Ver porcentaje de acierto** debajo del formulario. La vista de Aciertos usa el activo y la temporalidad seleccionados y muestra dos cifras distintas:
 
-- **Backtest histórico**: descarga 1000 velas de Binance del par actual y hasta 1000 de su temporalidad mayor (1h para 15m, 4h para 1h, 1d para 4h y semanal para 1d), y usa solo las cerradas. La regla es: tendencia EMA 20/50/200 estricta, ADX(14) ≥ 30, precio al menos 0,25 ATR por debajo de la EMA20 en compra o por encima en venta (retroceso), y temporalidad mayor alineada (alcista o bajista) con RSI(14) ≤ 70 en compra o ≥ 30 en venta. Si no se cumple, la señal es ESPERAR. Una operación entra al cierre de la vela y se compara con el cierre N velas después (16 en 15m, 24 en 1h, 12 en 4h y 7 en 1d). Muestra el porcentaje total, el desglose de COMPRAR y VENDER, y cuántas veces la regla dijo ESPERAR (no cuenta). Es una medida real de esa regla técnica, no de la IA. La misma regla se envía a la IA dentro del snapshot como voto y se muestra bajo el contexto técnico del resultado.
-- **Señales de la IA**: cada señal COMPRAR o VENDER de **Analizar con IA** se guarda con su precio de entrada, su horizonte y el motor que la generó. Al abrir Aciertos, las señales vencidas se comparan con el cierre de la vela posterior en Binance y se marcan como acierto o fallo. Las señales ESPERAR no cuentan porque no tienen dirección. Las de **Leer pantalla** y del **seguimiento en vivo** no se registran porque el precio leído en la imagen no es verificable. Con menos de 10 señales cerradas la cifra es solo orientativa. La tarjeta **Efectividad por motor** agrupa las señales cerradas por proveedor y modelo; con menos de 5 cerradas por motor, la cifra es solo orientativa.
+- **Backtest histórico**: descarga 1000 velas del activo actual (Binance para cripto; Yahoo Finance para acciones, fondos e índices) y hasta 1000 de su temporalidad mayor (1h para 15m, 4h para 1h, 1d para 4h y semanal para 1d), y usa solo las cerradas. En acciones, fondos e índices, las velas de 4 h se forman con las velas de 1 h de cada sesión. La regla es: tendencia EMA 20/50/200 estricta, ADX(14) ≥ 30, precio al menos 0,25 ATR por debajo de la EMA20 en compra o por encima en venta (retroceso), y temporalidad mayor alineada (alcista o bajista) con RSI(14) ≤ 70 en compra o ≥ 30 en venta. Si no se cumple, la señal es ESPERAR. Una operación entra al cierre de la vela y se compara con el cierre N velas después (16 en 15m, 24 en 1h, 12 en 4h y 7 en 1d). Muestra el porcentaje total, el desglose de COMPRAR y VENDER, y cuántas veces la regla dijo ESPERAR (no cuenta). Es una medida real de esa regla técnica, no de la IA. La misma regla se envía a la IA dentro del snapshot como voto y se muestra bajo el contexto técnico del resultado.
+- **Señales de la IA**: cada señal COMPRAR o VENDER de **Analizar con IA** se guarda con su precio de entrada, su horizonte y el motor que la generó. Al abrir Aciertos, las señales vencidas se comparan con el cierre de la vela posterior en la misma fuente del activo (Binance o Yahoo Finance) y se marcan como acierto o fallo. Las señales ESPERAR no cuentan porque no tienen dirección. Las de **Leer pantalla** y del **seguimiento en vivo** no se registran porque el precio leído en la imagen no es verificable. Con menos de 10 señales cerradas la cifra es solo orientativa. La tarjeta **Efectividad por motor** agrupa las señales cerradas por proveedor y modelo; con menos de 5 cerradas por motor, la cifra es solo orientativa.
 
 ### Motor de IA
 
@@ -95,7 +95,7 @@ Pulsa **Ver porcentaje de acierto** debajo del formulario. La vista de Aciertos 
 
 Pulso AI elige automáticamente un modelo Flash compatible en Gemini. Los planes gratuitos de Gemini, Groq y OpenRouter tienen límites de uso (por ejemplo, peticiones por minuto y por día).
 
-En **Analizar con IA**, la IA recibe un snapshot compacto con el voto técnico y la tendencia de la temporalidad mayor (incluida la semanal en 1d, si hay historial suficiente). Si tu señal contradice el voto, el prompt pide explicar la contradicción y no superar 60 de confianza; si falta la temporalidad mayor, pide prudencia. El contexto se pide a Binance en paralelo; si falla, el análisis continúa sin él y el voto queda en ESPERAR.
+En **Analizar con IA**, la IA recibe un snapshot compacto con el voto técnico y la tendencia de la temporalidad mayor (incluida la semanal en 1d, si hay historial suficiente). Si tu señal contradice el voto, el prompt pide explicar la contradicción y no superar 60 de confianza; si falta la temporalidad mayor, pide prudencia. El contexto se pide a la misma fuente del activo en paralelo; si falla, el análisis continúa sin él y el voto queda en ESPERAR.
 
 **Consumo de tokens**: el snapshot omite velas crudas y datos duplicados y usa claves cortas. En una medición con datos reales (BTC/USDT 1h), la entrada de texto bajó de 1355 a 463 tokens aproximados (−66 %; se midió con un tokenizador GPT y cada proveedor puede contar distinto) y el snapshot bajó de 1521 a 310 caracteres (−80 %). El prompt de sistema de pantalla bajó un 56 % y las capturas se reducen a 1280 px de lado mayor (−56 % de píxeles en una pantalla de 1920×1080). En Gemini se limita el razonamiento (nivel bajo en Gemini 3 y desactivado en 2.5 Flash; Gemini 3.8 Flash no admite el nivel mínimo), en Groq se usa `reasoning_effort: low` para GPT-OSS y en OpenRouter razonamiento `low` sin devolverlo; los máximos de salida bajan de 8192/4096 a 1536/2048 tokens. El gasto real depende de cada proveedor y de la longitud de la respuesta.
 
@@ -107,7 +107,8 @@ En **Analizar con IA**, la IA recibe un snapshot compacto con el voto técnico y
 - `sidePanel`: muestra el panel lateral del seguimiento en vivo mientras navegas.
 - `notifications`: muestra el aviso del navegador cuando el seguimiento detecta una señal de COMPRAR o VENDER.
 - `<all_urls>` (permiso opcional): solo se pide al pulsar **Iniciar seguimiento** y sirve para capturar la pestaña activa en cada ciclo. Se puede retirar desde la configuración de la extensión; sin él, el seguimiento no funciona.
-- `data-api.binance.vision` y `api.binance.com`: lectura de velas y precios públicos.
+- `data-api.binance.vision` y `api.binance.com`: lectura de velas y precios públicos de criptomonedas.
+- `query1.finance.yahoo.com` y `query2.finance.yahoo.com`: lectura de velas, precios y nombres públicos de acciones, fondos e índices.
 - `generativelanguage.googleapis.com`: solo se usa si eliges Google Gemini. Se envía un resumen numérico del mercado o la captura que analices con **Leer pantalla**.
 - `api.groq.com`: solo se usa si eliges Groq. Se envía un resumen numérico del mercado o la captura que analices con **Leer pantalla**.
 - `openrouter.ai`: solo se usa si eliges OpenRouter. Incluye la lista pública de modelos para elegir uno gratuito con visión y el envío del resumen numérico o la captura que analices con **Leer pantalla**.
@@ -121,7 +122,7 @@ Con la IA local, el análisis y la captura no salen de tu equipo. Con Google Gem
 manifest.json
 popup.html / popup.css / popup.js   Interfaz y controlador del popup
 sidepanel.html / sidepanel.css / sidepanel.js   Panel lateral de seguimiento en vivo
-src/market.js                       Binance, símbolos, contexto de tendencia mayor y snapshot para la IA
+src/market.js                       Binance y Yahoo Finance, símbolos, contexto de tendencia mayor y snapshot para la IA
 src/indicators.js                   Indicadores técnicos y voto técnico
 src/ai.js                           Prompt API local, Gemini, Groq, OpenRouter, visión y validación de respuestas
 src/screen.js                       Captura de la pestaña visible y optimización de la imagen
@@ -134,8 +135,9 @@ icons/                              Iconos de la extensión
 
 ## Límites
 
-- Solo analiza pares disponibles en Binance Spot.
-- Usa datos técnicos de precio y volumen. No lee noticias ni datos fundamentales.
+- Cripto: solo analiza pares disponibles en Binance Spot. Acciones, fondos e índices: solo valores disponibles en Yahoo Finance; los tickers europeos pueden necesitar el sufijo de su mercado (por ejemplo `SAN.MC`, `ITX.MC` o `^IBEX`).
+- Los datos de acciones, fondos e índices de Yahoo Finance pueden estar retrasados según el mercado y la bolsa. En acciones y fondos, las velas de 4 h agrupan velas de 1 h de la sesión (normalmente dos velas al día en EE. UU.), así que no equivalen a una sesión continua de 24 h. El volumen de algunos índices puede faltar.
+- Usa datos técnicos de precio y volumen. No lee noticias ni datos fundamentales ni descuenta dividendos, splits o comisiones.
 - **Leer pantalla** solo analiza la parte visible de la pestaña actual. La calidad depende de la imagen: zoom, solapamientos o gráficos muy pequeños pueden reducir la precisión.
 - El **seguimiento en vivo** solo funciona mientras el panel lateral está abierto y el seguimiento está iniciado. Captura la pestaña activa en cada ciclo, no otras pestañas ni ventanas. No funciona en páginas internas del navegador (`chrome://`, `edge://`) ni en páginas restringidas; en esos casos muestra un aviso y sigue intentándolo.
 - El intervalo mínimo es de 15 segundos. Cada análisis consume una petición del plan gratuito o de pago del motor elegido; con intervalos cortos el límite diario o por minuto se puede agotar antes. Si hay errores repetidos, el seguimiento se detiene.
@@ -143,7 +145,7 @@ icons/                              Iconos de la extensión
 - El seguimiento en vivo no guarda las capturas ni registra sus señales en Aciertos.
 - La extensión cargada descomprimida no se actualiza sola. El aviso de actualización solo aparece cuando hay una versión más nueva en GitHub y se abre el popup; no descarga ni instala nada por su cuenta. La comprobación se guarda una hora en caché; si no hay conexión, no se muestra el aviso.
 - El backtest mide una regla técnica fija con los indicadores que recibe la IA; no ejecuta la IA sobre el pasado ni predice el futuro. No incluye comisiones, deslizamiento ni impuestos. Los resultados pasados no garantizan resultados futuros.
-- El voto técnico y la tendencia mayor son apoyo para la IA; la decisión final es de la IA. El contexto de tendencia mayor puede faltar si Binance no responde o si un par nuevo no tiene suficientes velas semanales; en ese caso el voto técnico queda en ESPERAR.
+- El voto técnico y la tendencia mayor son apoyo para la IA; la decisión final es de la IA. El contexto de tendencia mayor puede faltar si la fuente de datos no responde o si un activo nuevo no tiene suficientes velas semanales; en ese caso el voto técnico queda en ESPERAR.
 - La regla técnica nueva es más selectiva: genera muchas menos señales que la anterior y devuelve ESPERAR con frecuencia. En la validación propia pasó de 50,2 % a 57,2 % de acierto agregado, pero no alcanza el 65-75 % general de forma estable y no garantiza resultados futuros.
 - El porcentaje de las señales de la IA empieza sin datos: se llena con las señales COMPRAR o VENDER que generes y que ya hayan vencido. Con pocas señales la cifra no es fiable.
 - La lectura de pantalla no se registra en el historial de aciertos.
@@ -152,6 +154,8 @@ icons/                              Iconos de la extensión
 - Las señales pueden fallar. Verifica siempre antes de operar y no inviertas dinero que no puedas perder.
 
 ## Versión
+
+`1.8.0` — añade acciones, fondos e índices con datos públicos de Yahoo Finance (por ejemplo NVDA, SPY, SP500, `^GSPC`, `^IBEX` o SAN.MC) además de las criptomonedas de Binance. El análisis, el backtest, el registro de señales y los accesos rápidos funcionan con ambos tipos de activo. Añade los permisos de `query1.finance.yahoo.com` y `query2.finance.yahoo.com`.
 
 `1.7.0` — reduce el gasto de tokens (entrada de texto ~66 % menos, snapshot ~80 % más corto, razonamiento y salida limitados, capturas a 1280 px) y cambia la regla técnica a retroceso de 0,25 ATR en tendencia fuerte alineada con la temporalidad mayor (semanal para 1d). En una validación con 16 pares, 4 temporalidades y 3 periodos, el acierto agregado de la regla pasó de 50,2 % a 57,2 % (compra 58,5 %, venta 56,7 %, diario 65,0 %) con muchas menos señales. No es una garantía ni alcanza el 65-75 % general.
 
