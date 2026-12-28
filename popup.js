@@ -496,6 +496,7 @@ function normalizeError(error) {
       NO_KEY: 'Falta la clave de API',
       NO_MODEL: 'Sin modelos disponibles',
       CLOUD_AUTH: 'Clave API no válida',
+      CLOUD_POLICY: 'Privacidad de OpenRouter',
       CLOUD_BILLING: 'Sin saldo en el proveedor',
       CLOUD_RATE_LIMIT: 'Límite de uso alcanzado',
       CLOUD_MODEL: 'Modelo no disponible',

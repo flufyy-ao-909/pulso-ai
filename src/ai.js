@@ -88,6 +88,12 @@ const OPENROUTER_BASE = 'https://openrouter.ai/api/v1';
 export const GROQ_TEXT_MODEL = 'openai/gpt-oss-120b';
 export const GROQ_VISION_MODEL = 'qwen/qwen3.8-27b';
 export const GROQ_MODEL = GROQ_VISION_MODEL;
+const OPENROUTER_ROUTER_MODEL = 'openrouter/free';
+const OPENROUTER_PRIVACY_URL = 'https://openrouter.ai/settings/privacy';
+const OPENROUTER_RETRYABLE_CODES = new Set([
+  'CLOUD_MODEL', 'CLOUD_BAD_REQUEST', 'CLOUD_RATE_LIMIT', 'CLOUD_HTTP',
+  'CLOUD_EMPTY', 'CLOUD_TRUNCATED', 'CLOUD_BLOCKED', 'PARSE_ERROR',
+]);
 export const OPENROUTER_FALLBACK_MODELS = [
   'nvidia/nemotron-3.5-super-vl:free',
   'google/gemma-4-31b-it:free',
@@ -825,20 +831,29 @@ function cloudHttpError(providerName, status, payload) {
   const rawCode = payload?.error?.code ?? payload?.error?.type ?? '';
   const combined = `${apiMessage} ${rawCode}`.toLowerCase();
   const keyProblem = /(invalid api key|api key not valid|invalid_api_key|incorrect api key|unauthorized|authentication|no auth|missing.*key)/.test(combined);
+  const policyProblem = /(no endpoints found matching your data policy|free model training|free model publication|zero data retention|data policy|privacy)/.test(combined);
+  const budgetProblem = /(budget|spending|guardrail)/.test(combined);
   const modelGone = status === 404
     || /(model.*not found|does not exist|decommissioned|not a valid model|model_not_found|no endpoints found)/.test(combined);
 
   let message;
   let code = 'CLOUD_HTTP';
   let modelNotFound = false;
-  if (status === 401 || status === 403 || (status === 400 && keyProblem)) {
+  if (providerName === 'OpenRouter' && policyProblem) {
+    message = `OpenRouter bloqueó los modelos gratuitos por tu configuración de privacidad. Activa los modelos gratuitos (pueden entrenar con los prompts) en ${OPENROUTER_PRIVACY_URL} y vuelve a probar.`;
+    code = 'CLOUD_POLICY';
+  } else if (status === 401 || (status === 403 && !budgetProblem) || (status === 400 && keyProblem)) {
     message = `La clave de ${providerName} no es válida. Revísala en Ajustes.`;
     code = 'CLOUD_AUTH';
-  } else if (status === 402) {
-    message = `${providerName} no tiene saldo o créditos para este modelo. Prueba con un modelo gratuito o revisa tu cuenta.`;
+  } else if (status === 402 || (status === 403 && budgetProblem)) {
+    message = providerName === 'OpenRouter'
+      ? 'OpenRouter rechazó la solicitud por saldo, créditos o límite de tu cuenta. Si tu saldo es negativo, los modelos gratuitos también se bloquean hasta regularizarlo.'
+      : `${providerName} no tiene saldo o créditos para este modelo. Prueba con un modelo gratuito o revisa tu cuenta.`;
     code = 'CLOUD_BILLING';
   } else if (status === 429) {
-    message = `Se agotó la cuota de ${providerName} por ahora. Espera un momento o cambia de motor en Ajustes.`;
+    message = providerName === 'OpenRouter'
+      ? 'Se agotó el límite de OpenRouter por ahora. Los modelos gratuitos tienen un límite diario; espera o revisa tu cuenta.'
+      : `Se agotó la cuota de ${providerName} por ahora. Espera un momento o cambia de motor en Ajustes.`;
     code = 'CLOUD_RATE_LIMIT';
   } else if (modelGone) {
     message = `El modelo de ${providerName} no está disponible. Intenta de nuevo más tarde o cambia de motor.`;
@@ -984,7 +999,7 @@ async function callCloudAnalysis({
       }
       : {
         max_tokens: 1536,
-        ...(withExtras ? { reasoning: { effort: 'low', exclude: true } } : {}),
+        ...(withExtras ? { response_format: { type: 'json_object' }, reasoning: { effort: 'low', exclude: true } } : {}),
       }),
   });
   const requestOptions = {
@@ -993,9 +1008,7 @@ async function callCloudAnalysis({
     fetchImpl,
     timeoutMs: isScreen ? 90000 : 60000,
     providerName,
-    extraHeaders: kind === 'openrouter'
-      ? { 'HTTP-Referer': 'https://github.com/flufyy-ao-909/pulso-ai', 'X-OpenRouter-Title': 'Pulso AI' }
-      : {},
+    extraHeaders: kind === 'openrouter' ? openRouterHeaders() : {},
   };
 
   let payload;
@@ -1148,6 +1161,39 @@ export function pickOpenRouterModels(models, limit = 3) {
   return chosen.length ? chosen : OPENROUTER_FALLBACK_MODELS.slice(0, Math.max(1, limit));
 }
 
+function openRouterHeaders() {
+  return { 'HTTP-Referer': 'https://github.com/flufyy-ao-909/pulso-ai', 'X-OpenRouter-Title': 'Pulso AI' };
+}
+
+function openRouterCandidates(models, preferred, limit = 4) {
+  const list = [];
+  if (typeof preferred === 'string' && preferred.trim()) list.push(preferred.trim().replace(/^models\//, ''));
+  list.push(...pickOpenRouterModels(models, 3));
+  list.push(OPENROUTER_ROUTER_MODEL);
+  return [...new Set(list.filter(Boolean))].slice(0, limit);
+}
+
+async function probeOpenRouterModel(candidate, apiKey, fetchImpl) {
+  const payload = await cloudRequest(`${OPENROUTER_BASE}/chat/completions`, {
+    apiKey,
+    method: 'POST',
+    fetchImpl,
+    timeoutMs: 30000,
+    providerName: 'OpenRouter',
+    extraHeaders: openRouterHeaders(),
+    body: {
+      model: candidate,
+      messages: [{ role: 'user', content: 'Responde solo con: ok' }],
+      max_tokens: 64,
+      temperature: 0,
+    },
+  });
+  if (!Array.isArray(payload?.choices) || !payload.choices.length) {
+    throw new AIError('OpenRouter no devolvió respuesta al probar la conexión. Intenta de nuevo.', 'CLOUD_EMPTY');
+  }
+  return { model: typeof payload?.model === 'string' && payload.model ? payload.model : candidate };
+}
+
 export async function testOpenRouterConnection(apiKey, { fetchImpl = fetch } = {}) {
   const key = String(apiKey ?? '').trim();
   if (!key) throw new AIError('Escribe una clave de OpenRouter.', 'NO_KEY');
@@ -1158,8 +1204,18 @@ export async function testOpenRouterConnection(apiKey, { fetchImpl = fetch } = {
     providerName: 'OpenRouter',
   });
   const models = await fetchOpenRouterModels(fetchImpl);
-  const model = pickOpenRouterModels(models, 1)[0];
-  return { ok: true, model };
+  let lastError = null;
+  for (const candidate of openRouterCandidates(models, null)) {
+    try {
+      const result = await probeOpenRouterModel(candidate, key, fetchImpl);
+      return { ok: true, model: result.model };
+    } catch (error) {
+      lastError = error;
+      if (error instanceof AIError && OPENROUTER_RETRYABLE_CODES.has(error.code)) continue;
+      throw error instanceof AIError ? error : new AIError('OpenRouter no pudo completar la prueba de conexión. Intenta de nuevo.', 'CLOUD_HTTP');
+    }
+  }
+  throw lastError || new AIError('Ningún modelo gratuito de OpenRouter respondió. Intenta de nuevo más tarde.', 'CLOUD_MODEL');
 }
 
 async function analyzeWithOpenRouterCore({
@@ -1173,10 +1229,7 @@ async function analyzeWithOpenRouterCore({
 }) {
   const key = String(apiKey ?? '').trim();
   const models = await fetchOpenRouterModels(fetchImpl);
-  const candidates = typeof model === 'string' && model.trim()
-    ? [model.trim().replace(/^models\//, ''), ...pickOpenRouterModels(models, 3)]
-    : pickOpenRouterModels(models, 3);
-  const unique = [...new Set(candidates.filter(Boolean))].slice(0, 3);
+  const unique = openRouterCandidates(models, model);
   let lastError = null;
 
   for (const candidate of unique) {
@@ -1195,7 +1248,7 @@ async function analyzeWithOpenRouterCore({
       return { analysis, modelName: candidate, provider: { kind: 'openrouter', model: candidate } };
     } catch (error) {
       lastError = error;
-      if (error instanceof AIError && error.modelNotFound) continue;
+      if (error instanceof AIError && OPENROUTER_RETRYABLE_CODES.has(error.code)) continue;
       throw error instanceof AIError ? error : new AIError(failureMessage, 'CLOUD_HTTP');
     }
   }

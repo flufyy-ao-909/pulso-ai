@@ -26,7 +26,7 @@ Extensión de Chrome y Edge que analiza criptomonedas, acciones, fondos e índic
 
 ### Desde una release
 
-1. Descarga `pulso-ai-v1.9.0.zip` desde la página de releases.
+1. Descarga `pulso-ai-v1.9.1.zip` desde la página de releases.
 2. Descomprime el archivo.
 3. Abre `chrome://extensions` o `edge://extensions`.
 4. Activa el **modo desarrollador**.
@@ -91,7 +91,7 @@ Pulsa **Ver porcentaje de acierto** debajo del formulario. La vista de Aciertos 
 - **IA local**: requiere Chrome de escritorio reciente con hardware compatible. La primera vez descarga el modelo. En Edge no está disponible. Para leer pantalla, el modelo local debe admitir imágenes; si no, usa Google Gemini, Groq u OpenRouter con clave.
 - **Google Gemini**: pega una clave de [Google AI Studio](https://aistudio.google.com/app/apikey) en Ajustes y pulsa **Guardar y probar**.
 - **Groq**: pega una clave gratuita de [Groq Console](https://console.groq.com/keys) en Ajustes y pulsa **Guardar y probar**. Usa GPT-OSS 120B para texto y Qwen 3.8 con visión para leer pantalla. Si GPT-OSS no está disponible en tu cuenta, usa Qwen 3.8 como respaldo.
-- **OpenRouter**: pega una clave gratuita de [OpenRouter](https://openrouter.ai/settings/keys) en Ajustes y pulsa **Guardar y probar**. Pulso AI elige automáticamente un modelo gratuito con visión de la lista pública; si falla, prueba otro. Los modelos gratuitos pueden cambiar.
+- **OpenRouter**: pega una clave gratuita de [OpenRouter](https://openrouter.ai/settings/keys) en Ajustes y pulsa **Guardar y probar** (hace una petición real a un modelo gratuito). Pulso AI elige modelos gratuitos con visión de la lista pública, prueba otros si uno falla y usa el router `openrouter/free` como alternativa. Los modelos gratuitos pueden cambiar y tienen límite diario. Si OpenRouter rechaza los modelos gratuitos por privacidad, activa los modelos gratuitos (pueden entrenar con los prompts) en [Configuración de privacidad](https://openrouter.ai/settings/privacy).
 
 Pulso AI elige automáticamente un modelo Flash compatible en Gemini. Los planes gratuitos de Gemini, Groq y OpenRouter tienen límites de uso (por ejemplo, peticiones por minuto y por día).
 
@@ -149,11 +149,13 @@ icons/                              Iconos de la extensión
 - La regla técnica es selectiva: genera menos señales que versiones anteriores y devuelve ESPERAR con frecuencia, sobre todo en acciones, fondos e índices (en 4h y 1h solo emite COMPRAR; en 15m de acciones mantiene la regla general). En una validación propia con 69 acciones, fondos e índices (1d desde 2012; 4h y 1h desde 2024), el perfil de acciones para 1d, 4h y 1h logró 71,0 % en desarrollo (272/383) y 73,8 % en reserva 2024–2026 (104/141), con muestras pequeñas por temporalidad (1d: 56/71; 4h: 26/38; 1h: 22/32 en reserva) e intervalos de confianza amplios. La ventana real de 999 velas dio 57/72 en 1d, 45/57 en 4h y 13/19 en 1h (sin señales en NVDA, SPY ni ^GSPC en 1h y sin señales de NVDA en 4h). Cripto y 15m mantienen la regla general, con ~50–60 % según temporalidad y muestra. No se alcanza el 70 % general de forma estable ni es una garantía de resultados futuros.
 - El porcentaje de las señales de la IA empieza sin datos: se llena con las señales COMPRAR o VENDER que generes y que ya hayan vencido. Con pocas señales la cifra no es fiable.
 - La lectura de pantalla no se registra en el historial de aciertos.
-- Los planes gratuitos de Gemini, Groq y OpenRouter tienen límites de peticiones. Los modelos gratuitos de OpenRouter pueden cambiar o desaparecer; Pulso AI intenta elegir otro con visión.
+- Los planes gratuitos de Gemini, Groq y OpenRouter tienen límites de peticiones. Los modelos gratuitos de OpenRouter pueden cambiar o desaparecer; Pulso AI prueba varios modelos con visión y el router `openrouter/free`. Para usar modelos gratuitos, OpenRouter puede exigir activar el entrenamiento con modelos gratuitos en https://openrouter.ai/settings/privacy; sin ese ajuste la API responde con un error de política de datos (404).
 - La confianza es una estimación de la IA, no una probabilidad estadística verificada.
 - Las señales pueden fallar. Verifica siempre antes de operar y no inviertas dinero que no puedas perder.
 
 ## Versión
+
+`1.9.1` — corrige OpenRouter: **Guardar y probar** ahora envía una petición real a un modelo gratuito; si OpenRouter rechaza los modelos gratuitos por privacidad (error 404 de política de datos), muestra un aviso claro con el enlace a https://openrouter.ai/settings/privacy. Prueba más modelos cuando uno falla (incluido el router `openrouter/free`), pide JSON a los modelos que lo admiten y explica mejor los límites diarios y el saldo negativo. Sin cambios en la regla técnica de la 1.9.0.
 
 `1.9.0` — mejora la regla técnica en acciones, fondos e índices (Yahoo Finance) con compras selectivas en retrocesos profundos, confirmación de la vela y ADX de la temporalidad mayor fuerte (1d: retroceso ≥ 1 ATR, cierre en la mitad alta y ADX semanal ≥ 30; 4h: retroceso ≥ 1 ATR, cierre alcista en la mitad alta y ADX diario ≥ 25, sin ventas; 1h: ADX que sube más de 6 puntos en 5 velas y ADX de 4h ≥ 25, sin ventas). En 1d añade venta con RSI(14) ≥ 70 y cierre bajo la EMA200. Cripto y 15m mantienen la regla general. En la validación propia con 69 activos (1d desde 2012; 4h y 1h desde 2024), el perfil de acciones para 1d, 4h y 1h pasó a 71,0 % en desarrollo (272/383) y 73,8 % en reserva 2024–2026 (104/141), con muestras pequeñas e intervalos de confianza amplios; no garantiza el 70 % general ni resultados futuros.
 
