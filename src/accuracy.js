@@ -23,7 +23,7 @@ export const TIMEFRAME_MS = {
   '1d': 24 * 60 * 60 * 1000,
 };
 
-export const BACKTEST_RULE_TEXT = 'Regla técnica. Cripto y 15m: tendencia EMA 20/50/200 estricta, ADX(14) ≥ 30, retroceso ≥ 0,25 ATR desde la EMA20 y temporalidad mayor alineada (RSI de la mayor ≤ 70 en compra o ≥ 30 en venta; semanal en 1d). Acciones, fondos e índices (ADX(14) ≥ 30 y temporalidad mayor disponible): 1d: compra con EMA 20>50>200, retroceso ≥ 1 ATR, cierre en la mitad alta, tendencia semanal alcista, ADX semanal ≥ 30 y RSI semanal ≤ 70; venta con RSI(14) ≥ 70 y cierre bajo la EMA200. 4h: compra con EMA 20>50>200, retroceso ≥ 1 ATR, cierre alcista en la mitad alta, tendencia diaria alcista, ADX diario ≥ 25 y RSI diario ≤ 70; sin ventas. 1h: compra con EMA 20>50>200, retroceso ≥ 0,25 ATR, ADX(14) que sube más de 6 puntos en 5 velas, tendencia de 4h alcista, ADX de 4h ≥ 25 y RSI de 4h ≤ 70; sin ventas. Acierto = el cierre N velas después se movió en la dirección de la señal. Sin comisiones ni deslizamiento.';
+export const BACKTEST_RULE_TEXT = 'Regla técnica actualizada. Cripto: 15m compra si tendencia mayor alcista y retroceso ≥ 0,5 ATR; venta si tendencia mayor bajista, RSI(14) > 60 y cierre bajo la EMA200. 1h venta si tendencia mayor bajista y RSI(14) > 60; compra si tendencia EMA 20/50/200 alcista, tendencia mayor alcista, retroceso ≥ 0,25 ATR y RSI mayor ≤ 70. 4h venta si tendencia mayor bajista, ADX mayor ≥ 25, RSI mayor ≥ 30 y ADX(14) cae en 5 velas; compra si tendencia EMA alcista, tendencia mayor alcista, retroceso ≥ 0,25 ATR y RSI mayor ≤ 70. 1d regla general: tendencia EMA estricta, ADX(14) ≥ 30, retroceso ≥ 0,25 ATR y temporalidad mayor alineada. Acciones, fondos e índices: 1d compra si tendencia mayor alcista y rentabilidad de 5 velas < 0; venta si RSI(14) ≥ 70 y cierre bajo la EMA200. 4h compra si tendencia mayor alcista y ADX(14) sube más de 6 puntos en 5 velas; venta si tendencia mayor bajista y ADX(14) cae más de 2 puntos en 5 velas. 15m compra si tendencia mayor alcista y retroceso ≥ 1 ATR; venta si pila EMA bajista, tendencia mayor bajista y retroceso ≥ 0,25 ATR. 1h sin señales por falta de fiabilidad. Acierto = el cierre N velas después se movió en la dirección de la señal. Sin comisiones ni deslizamiento.';
 
 const MIN_BACKTEST_CANDLES = 230;
 const BACKTEST_START_INDEX = 200;
@@ -136,6 +136,7 @@ export function evaluateBacktest(candles, { timeframe = '1h', horizonCandles, hi
       rsi14: rsiValues[i],
       rangePos,
       adxChange5,
+      ret5: i >= 5 ? (price / closes[i - 5] - 1) * 100 : null,
       prevClose: i > 0 ? closes[i - 1] : null,
       lastClose: price,
       profile,

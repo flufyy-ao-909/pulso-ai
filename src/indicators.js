@@ -274,6 +274,7 @@ export function technicalVote({
   rsi14 = null,
   rangePos = null,
   adxChange5 = null,
+  ret5 = null,
   prevClose = null,
   lastClose = null,
   profile = 'crypto',
@@ -287,36 +288,53 @@ export function technicalVote({
   if (profile === 'equity') {
     const close = typeof lastClose === 'number' && Number.isFinite(lastClose) && lastClose > 0 ? lastClose : price;
     const extension = (close - ema20) / atr;
-    const bullStack = ema20 > ema50 && ema50 > ema200;
-    const higherAdxOk = (min) => typeof higherAdx === 'number' && Number.isFinite(higherAdx) && higherAdx >= min;
-    const rangeHigh = typeof rangePos === 'number' && Number.isFinite(rangePos) && rangePos >= 0.5;
+    const bearStack = ema20 < ema50 && ema50 < ema200;
 
     if (timeframe === '1d') {
-      if (
-        bullStack && higherTrend === 'Alcista' && higherRsi <= 70 && adx >= 30
-        && extension <= -1.0 && rangeHigh && higherAdxOk(30)
-      ) return 'COMPRAR';
+      if (higherTrend === 'Alcista' && typeof ret5 === 'number' && Number.isFinite(ret5) && ret5 < 0 && (typeof higherRsi !== 'number' || !Number.isFinite(higherRsi) || higherRsi <= 70)) return 'COMPRAR';
       if (typeof rsi14 === 'number' && Number.isFinite(rsi14) && rsi14 >= 70 && close < ema200) return 'VENDER';
       return 'ESPERAR';
     }
     if (timeframe === '4h') {
-      if (
-        bullStack && higherTrend === 'Alcista' && higherRsi <= 70 && adx >= 30
-        && extension <= -1.0 && rangeHigh && higherAdxOk(25)
-        && typeof prevClose === 'number' && Number.isFinite(prevClose) && close > prevClose
-      ) return 'COMPRAR';
+      if (higherTrend === 'Alcista' && typeof adxChange5 === 'number' && Number.isFinite(adxChange5) && adxChange5 > 6) return 'COMPRAR';
+      if (higherTrend === 'Bajista' && typeof adxChange5 === 'number' && Number.isFinite(adxChange5) && adxChange5 < -2) return 'VENDER';
       return 'ESPERAR';
     }
     if (timeframe === '1h') {
-      if (
-        bullStack && higherTrend === 'Alcista' && higherRsi <= 70 && adx >= 30
-        && extension <= -0.25 && higherAdxOk(25)
-        && typeof adxChange5 === 'number' && Number.isFinite(adxChange5) && adxChange5 > 6
-      ) return 'COMPRAR';
+      return 'ESPERAR';
+    }
+    if (timeframe === '15m') {
+      if (higherTrend === 'Alcista' && extension <= -1.0) return 'COMPRAR';
+      if (bearStack && higherTrend === 'Bajista' && extension >= 0.25) return 'VENDER';
       return 'ESPERAR';
     }
   }
 
+  if (profile === 'crypto') {
+    const extension = (price - ema20) / atr;
+    const bullStack = ema20 > ema50 && ema50 > ema200;
+    const bearStack = ema20 < ema50 && ema50 < ema200;
+
+    if (timeframe === '15m') {
+      if (higherTrend === 'Alcista' && extension <= -0.5) return 'COMPRAR';
+      if (higherTrend === 'Bajista' && typeof rsi14 === 'number' && Number.isFinite(rsi14) && rsi14 > 60 && price < ema200) return 'VENDER';
+      return 'ESPERAR';
+    }
+    if (timeframe === '1h') {
+      if (higherTrend === 'Bajista' && typeof rsi14 === 'number' && Number.isFinite(rsi14) && rsi14 > 60) return 'VENDER';
+      if (bullStack && higherTrend === 'Alcista' && extension <= -0.25 && higherRsi <= 70) return 'COMPRAR';
+      return 'ESPERAR';
+    }
+    if (timeframe === '4h') {
+      if (higherTrend === 'Bajista' && typeof higherAdx === 'number' && Number.isFinite(higherAdx) && higherAdx >= 25
+        && typeof higherRsi === 'number' && Number.isFinite(higherRsi) && higherRsi >= 30
+        && typeof adxChange5 === 'number' && Number.isFinite(adxChange5) && adxChange5 < 0) return 'VENDER';
+      if (bullStack && higherTrend === 'Alcista' && extension <= -0.25 && higherRsi <= 70) return 'COMPRAR';
+      return 'ESPERAR';
+    }
+  }
+
+  // Legacy rule (cripto 1d and fallback)
   const extension = (price - ema20) / atr;
   if (higherTrend === 'Alcista') {
     return ema20 > ema50 && ema50 > ema200 && extension <= -0.25 && higherRsi <= 70 ? 'COMPRAR' : 'ESPERAR';
@@ -353,6 +371,7 @@ export function analyzeIndicators(candles, currentPrice) {
     adx14: null,
     adxChange5: null,
     rangePos: null,
+    change5Pct: null,
     prevClose: null,
     volumeRatio: null,
     support: null,
@@ -415,6 +434,7 @@ export function analyzeIndicators(candles, currentPrice) {
     adx14,
     adxChange5,
     rangePos,
+    change5Pct: changePct(closes, 5),
     prevClose,
     volumeRatio,
     support,

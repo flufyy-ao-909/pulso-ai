@@ -802,6 +802,7 @@ export function technicalVoteForMarket(market, higherContext = null) {
     rsi14: ind.rsi14,
     rangePos: ind.rangePos,
     adxChange5: ind.adxChange5,
+    ret5: ind.change5Pct,
     prevClose: ind.prevClose,
     lastClose: ind.lastClose,
     profile: market.source === SOURCE_YAHOO ? 'equity' : 'crypto',

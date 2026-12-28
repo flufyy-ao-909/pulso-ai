@@ -61,7 +61,7 @@ Extensión de Chrome y Edge que analiza criptomonedas, acciones, fondos e índic
 
 ### Desde una release
 
-1. Descarga `pulso-ai-v1.9.1.zip` desde la página de releases.
+1. Descarga `pulso-ai-v1.9.2.zip` desde la página de releases.
 2. Descomprime el archivo.
 3. Abre `chrome://extensions` o `edge://extensions`.
 4. Activa el **modo desarrollador**.
@@ -189,6 +189,7 @@ Para probar cambios, recarga la extensión en `chrome://extensions` o `edge://ex
 
 ## Historial de versiones
 
+- `1.9.2` — mejora la efectividad de la regla técnica en cripto y acciones: 15m cripto 63,0 %, 1h 63,7 %, 4h 75,5 %, 1d 63,2 %; acciones 15m 63,2 %, 4h 62,2 %, 1d 62,6 %. Desactiva señales en acciones de 1h por falta de fiabilidad. Añade retorno de 5 velas a los indicadores.
 - `1.9.1` — corrige OpenRouter: detecta el bloqueo por privacidad de datos (error 404) con enlace a la configuración de privacidad, prueba la conexión con una llamada real, reintenta con hasta 4 modelos (incluido `openrouter/free`), envía `response_format` JSON y reintenta sin extras ante un 400, y muestra mensajes más claros para 402, 403 y 429. Sin cambios en la regla técnica de la 1.9.0.
 - `1.9.0` — mejora la regla técnica en acciones, fondos e índices (Yahoo Finance) con compras selectivas en retrocesos profundos, confirmación de la vela y ADX de la temporalidad mayor fuerte. En 1d añade venta con RSI(14) ≥ 70 y cierre bajo la EMA200. Cripto y 15m mantienen la regla general. Validación propia: 71,0 % en desarrollo (272/383) y 73,8 % en reserva (104/141) para el perfil de acciones en 1d, 4h y 1h.
 - `1.8.0` — añade acciones, fondos e índices con datos públicos de Yahoo Finance. El análisis, el backtest, el registro de señales y los accesos rápidos funcionan con ambos tipos de activo.
